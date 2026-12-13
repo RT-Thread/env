@@ -416,7 +416,6 @@ def update_latest_packages(sys_value):
         read_back_pkgs_json = json.load(f)
 
     for pkg in read_back_pkgs_json:
-        right_path_flag = True
         package = PackageOperation()
         pkg_path = pkg['path']
         if pkg_path[0] == '/' or pkg_path[0] == '\\':
@@ -431,6 +430,17 @@ def update_latest_packages(sys_value):
             repo_path = os.path.join(bsp_packages_path, pkgs_name_in_json)
             repo_path = get_package_folder(repo_path, pkg['ver'])
 
+            # A source snapshot may belong to the parent BSP repository.
+            # Check before any Git update, including non-mirror downloads.
+            if not os.path.exists(os.path.join(repo_path, '.git')):
+                print("Skip locally managed package (no .git): %s" % repo_path)
+                continue
+
+            git_root = get_git_root_path(repo_path)
+            if not git_root or os.path.normcase(os.path.realpath(repo_path)) != os.path.normcase(os.path.realpath(git_root)):
+                logging.warning("Skip Git update outside a package repository: %s", repo_path)
+                continue
+
             # noinspection PyBroadException
             try:
                 # If mirror acceleration is enabled, get the update address from the mirror server.
@@ -441,29 +451,12 @@ def update_latest_packages(sys_value):
                     mirror_url = get_url_from_mirror_server(
                         payload_pkgs_name_in_json, pkg['ver'])
 
-                    # if git root is same as repo path, then change the upstream
-                    get_git_root = get_git_root_path(repo_path)
-                    if get_git_root:
-                        if os.path.normcase(repo_path) == os.path.normcase(get_git_root):
-                            if mirror_url[0] is not None:
-                                cmd = 'git remote set-url origin ' + mirror_url[0]
-                                git_cmd_exec(cmd, repo_path)
-                        else:
-                            print("\n==============================> updating")
-                            print("Package path: %s" % repo_path)
-                            print("Git root: %s" % get_git_root)
-                            print("Error: Not currently in a git root directory, cannot switch upstream.\n")
-                            right_path_flag = False
-                            result = False
-                    else:
-                        right_path_flag = False
-                        result = False
+                    if mirror_url[0] is not None:
+                        cmd = 'git remote set-url origin ' + mirror_url[0]
+                        git_cmd_exec(cmd, repo_path)
 
             except Exception as e:
                 logging.warning("Failed to connect to the mirror server, using non-mirror server to update.")
-
-            if not right_path_flag:
-                continue
 
             # Update the package repository from upstream.
             git_pull_repo(repo_path)
