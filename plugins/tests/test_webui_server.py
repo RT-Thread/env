@@ -208,10 +208,12 @@ class WebUIServerTest(unittest.TestCase):
 
     def test_local_upload_installs_cli_only_plugin(self):
         self.authenticate()
-        package = build_project(
+        project = copy_project(
             os.path.join(EXAMPLES, 'probe-flash-0.9.6'),
-            os.path.join(self.temporary.name, 'probe-packages'),
+            os.path.join(self.temporary.name, 'probe-project'),
         )
+        update_manifest(project, lambda data: data['compatibility'].update({'platforms': ['any']}))
+        package = build_project(project, os.path.join(self.temporary.name, 'probe-packages'))
         summary = self.upload_package(package, 'probe-flash.epack')
         _, installed = self.request_json(
             '/api/v1/plugins/install',
