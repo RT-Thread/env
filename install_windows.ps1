@@ -62,8 +62,23 @@ if ($useGitee) {
 }
 
 wget $url -O touch_env.ps1
+if (!$? -or (-not (Test-Path -LiteralPath "touch_env.ps1" -PathType Leaf))) {
+    Write-Error "Failed to download touch_env.ps1 from $url. The Windows Env environment was not installed."
+    exit 1
+}
+
 echo "run touch_env.ps1"
 ./touch_env.ps1
+if (!$? -or $LASTEXITCODE -ne 0) {
+    Write-Error "touch_env.ps1 failed with exit code $LASTEXITCODE. The Windows Env environment was not installed."
+    exit 1
+}
+
+$entry_script = Join-Path $HOME ".env\env.ps1"
+if (!(Test-Path -LiteralPath $entry_script -PathType Leaf)) {
+    Write-Error "The Env entry script $entry_script was not found. The Windows Env environment was not installed."
+    exit 1
+}
 
 if ($args.Count -ge 2 -and $args[1] -eq "-y") {
     echo "Windows Env environment installment has finished. (auto mode, no pause)"
