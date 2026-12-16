@@ -38,6 +38,28 @@ from info import get_source, get_api_url
 from .cmd_package_utils import execute_command, git_pull_repo, find_bool_macro_in_config
 from .cmd_package_update import need_using_mirror_download
 
+
+def _reset_index_to_origin(path):
+    # The default may have changed even if the old branch still exists.
+    try:
+        execute_command('git remote set-head origin --auto', cwd=path)
+    except subprocess.CalledProcessError:
+        # Fall back to locally available refs if the remote cannot resolve HEAD.
+        pass
+
+    for branch in ('HEAD', 'main', 'master'):
+        ref = 'refs/remotes/origin/' + branch
+        try:
+            execute_command('git rev-parse --verify --quiet ' + ref, cwd=path)
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode != 1:
+                raise
+            continue
+        execute_command('git reset --hard %s --' % ref, cwd=path)
+        return
+    raise ValueError('Cannot reset %s: no origin/HEAD, origin/main or origin/master found' % path)
+
+
 def upgrade_packages_index(force_upgrade=False):
     """Update the package repository index."""
 
@@ -72,9 +94,9 @@ def upgrade_packages_index(force_upgrade=False):
             if os.path.isdir(os.path.join(package_path, '.git')):
                 print("Begin to upgrade %s." % filename)
                 if force_upgrade:
-                    execute_command('git fetch --all', cwd=package_path)
-                    execute_command('git reset --hard origin/master', cwd=package_path)
-                if git_pull_repo(package_path) is False:
+                    execute_command('git fetch --all --prune', cwd=package_path)
+                    _reset_index_to_origin(package_path)
+                elif git_pull_repo(package_path) is False:
                     return False
                 print("==============================>  Env %s update done \n" % filename)
     return True

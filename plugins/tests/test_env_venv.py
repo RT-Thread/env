@@ -191,6 +191,20 @@ class EnvVenvTest(unittest.TestCase):
         self.assertEqual(self.activation.read_text(encoding='utf-8'), 'source activation v1\n')
         self.assertEqual((self.venv / env_venv.STATE_FILENAME).read_text(encoding='utf-8'), old_state)
 
+    def test_noninteractive_upgrade_warns_without_changing_state(self):
+        self._install()
+        state = env_venv.read_state(self.venv)
+        self._write('env.json', '{"version": "v2.0.3"}')
+        args = ['--venv', str(self.venv), '--source', str(self.source), '--activation-script', str(self.activation)]
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, {'ENV_VENV_AUTO_UPGRADE': ''}), mock.patch('sys.stdin', io.StringIO()):
+            with mock.patch('sys.stderr', stderr), mock.patch('env_venv.install_env') as install:
+                self.assertEqual(env_venv.main(args), 0)
+        install.assert_not_called()
+        self.assertEqual(env_venv.read_state(self.venv), state)
+        for text in ('WARNING', 'v2.0.2', 'v2.0.3', 'ENV_VENV_AUTO_UPGRADE=1'):
+            self.assertIn(text, stderr.getvalue())
+
     def test_confirmed_upgrade_reinstalls_and_synchronizes_activation(self):
         self._install()
         self._write('env.sh', 'source activation v2\n')

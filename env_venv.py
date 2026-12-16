@@ -284,11 +284,15 @@ def select_index_url(country_detector=None, environ=None, env_root=None):
     return None
 
 
-def confirm_upgrade(stdin=None):
+def confirm_upgrade(stdin=None, recorded_version='unknown', source_version='unknown'):
     stdin = stdin or sys.stdin
     if not stdin.isatty():
-        print('Env scripts changed, but this shell is not interactive; keeping the current venv installation.')
-        print('Set ENV_VENV_AUTO_UPGRADE=1 to accept the upgrade non-interactively.')
+        print(
+            'WARNING: Skipping non-interactive Env upgrade (venv last recorded: %s, local scripts: %s). '
+            'Set ENV_VENV_AUTO_UPGRADE=1 and run the activation script again to upgrade the venv.'
+            % (recorded_version, source_version),
+            file=sys.stderr,
+        )
         return False
     try:
         answer = input('Env scripts have changed. Upgrade the Python venv now? [y/N] ')
@@ -439,8 +443,14 @@ def ensure_environment(
     upgrade_required = source_changed or activation_changed
 
     if not initial_install and not package_missing and upgrade_required and not assume_yes:
-        confirmation = confirmation or confirm_upgrade
-        if not confirmation():
+        if confirmation is None:
+            confirmed = confirm_upgrade(
+                recorded_version=(state or {}).get('version', 'unknown'),
+                source_version=read_env_version(source_root),
+            )
+        else:
+            confirmed = confirmation()
+        if not confirmed:
             return 'declined'
 
     if not initial_install and not package_missing and not upgrade_required:
