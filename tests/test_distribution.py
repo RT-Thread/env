@@ -56,6 +56,7 @@ def test_wheel_contains_runtime_resources_but_no_local_state_or_examples(distrib
     assert 'env/plugins/webui/static/index.html' in names
     assert 'env/plugins/spec/manifest-v1.schema.json' in names
     assert not any(value.startswith('psutil') for value in metadata.get_all('Requires-Dist', []))
+    assert any(value.startswith('uvicorn') for value in metadata.get_all('Requires-Dist', []))
 
 
 def test_installed_wheel_supports_direct_imports_and_cli_without_source_tree(distribution):
