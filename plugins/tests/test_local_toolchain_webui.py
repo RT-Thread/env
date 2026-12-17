@@ -5,6 +5,7 @@ import threading
 import unittest
 from unittest import mock
 from http.cookiejar import CookieJar
+from urllib.error import HTTPError
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 from file_context_menu import ContextMenuError, FileContextMenuManager
@@ -94,14 +95,17 @@ class FileContextMenuManagerTest(unittest.TestCase):
             manager.install()
 
 
-class LocalSettingsApiTest(unittest.TestCase):
+class SettingsApiTestCase(unittest.TestCase):
+    host = "Windows" if os.name == "nt" else "Linux"
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.xdg = os.path.join(self.temporary.name, "xdg")
         self.env_root = os.path.join(self.temporary.name, "env")
         self.environ = mock.patch.dict(os.environ, {"XDG_DATA_HOME": self.xdg, "ENV_PLUGIN_MARKET_URL": ""}, clear=False)
         self.environ.start()
-        self.server = WebUIServer(env_root=self.env_root, workspace=self.temporary.name)
+        with mock.patch("platform.system", return_value=self.host):
+            self.server = WebUIServer(env_root=self.env_root, workspace=self.temporary.name)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.opener = build_opener(HTTPCookieProcessor(CookieJar()))
@@ -131,6 +135,32 @@ class LocalSettingsApiTest(unittest.TestCase):
         with self.opener.open(request) as response:
             return response.status, json.loads(response.read().decode("utf-8"))["data"]
 
+
+class DarwinSettingsApiTest(SettingsApiTestCase):
+    host = "Darwin"
+
+    def test_unsupported_settings_do_not_block_plugins(self):
+        self.assertEqual(self.request("/api/v1/plugins")[0], 200)
+        for path, actions in (
+            ("/sdk", [("POST", "/plan"), ("POST", "/apply"), ("GET", "/tasks/id"), ("POST", "/tasks/id/cancel")]),
+            ("/settings/toolchains", [("POST", ""), ("PUT", "/gcc"), ("DELETE", "/gcc")]),
+            ("/settings/file-context-menu", [("POST", "/install"), ("POST", "/remove")]),
+        ):
+            with self.subTest(path=path):
+                status, state = self.request("/api/v1" + path)
+                self.assertEqual(status, 200)
+                self.assertFalse(state["available"])
+                self.assertEqual(state["platform"], self.host)
+                self.assertIn("Darwin", state["error"])
+                for method, suffix in actions:
+                    body = {"plan_id": "id"} if suffix == "/apply" else {}
+                    with self.assertRaises(HTTPError) as denied:
+                        self.request("/api/v1" + path + suffix, method, body if method in ("POST", "PUT") else None)
+                    self.assertEqual(denied.exception.code, 400)
+                    self.assertEqual(json.load(denied.exception)["error"]["message"], state["error"])
+
+
+class LocalSettingsApiTest(SettingsApiTestCase):
     def test_toolchain_and_context_menu_endpoints(self):
         _, state = self.request("/api/v1/settings/toolchains")
         self.assertEqual(state["entries"], [])

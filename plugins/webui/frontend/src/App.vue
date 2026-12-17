@@ -447,6 +447,9 @@ async function loadToolchains() {
   toolchainError.value = ''
   try {
     toolchainState.value = await api.toolchains()
+    if (toolchainState.value.available === false) {
+      toolchainError.value = toolchainState.value.error || '当前平台不支持本地工具链配置'
+    }
   } catch (error) {
     toolchainError.value = error.message
   } finally {
@@ -1385,7 +1388,7 @@ onBeforeUnmount(() => {
                 </div>
                 <div class="toolchain-toolbar-actions">
                   <el-button :icon="Refresh" :loading="toolchainLoading" :disabled="toolchainBusy" @click="loadToolchains">刷新</el-button>
-                  <el-button class="sdk-primary-action sdk-action-button" type="primary" :icon="Plus" :disabled="toolchainBusy" @click="openToolchainEditor()">添加工具链</el-button>
+                  <el-button class="sdk-primary-action sdk-action-button" type="primary" :icon="Plus" :disabled="toolchainBusy || toolchainState?.available === false" @click="openToolchainEditor()">添加工具链</el-button>
                 </div>
               </div>
               <el-alert v-if="toolchainError" :title="toolchainError" type="error" :closable="false" show-icon />

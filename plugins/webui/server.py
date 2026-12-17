@@ -10,6 +10,7 @@ import json
 import logging
 import mimetypes
 import os
+import platform
 import secrets
 import socket
 import threading
@@ -78,9 +79,13 @@ class WebUIApplication(object):
     ):
         self.service = PluginService(env_root=env_root, launcher_dir=launcher_dir)
         self.service.paths.ensure()
-        self.sdk = SdkManager(env_root=env_root)
-        self.toolchains = ToolchainManager(env_root=env_root)
-        self.context_menu = FileContextMenuManager(env_root=env_root)
+        self.hostos = platform.system()
+        if self.hostos in ('Linux', 'Windows'):
+            self.sdk = SdkManager(env_root=env_root)
+            self.toolchains = ToolchainManager(env_root=env_root)
+            self.context_menu = FileContextMenuManager(env_root=env_root)
+        else:
+            self.sdk = self.toolchains = self.context_menu = None
         self.network = network.NetworkSettings(env_root=env_root)
         self.workspace = os.path.abspath(workspace or os.getcwd())
         if not os.path.isdir(self.workspace):
@@ -226,7 +231,23 @@ class WebUIApplication(object):
     def installed_index(self):
         return dict((item['id'], item) for item in self.service.list())
 
+    def _unsupported_settings(self, **state):
+        return {
+            'available': False,
+            'platform': self.hostos,
+            'error': 'SDK 管理、本地工具链配置和文件资源管理器菜单不支持当前平台 %s' % self.hostos,
+            **state,
+        }
+
+    def _require_manager(self, manager):
+        if manager is None:
+            raise UsageError(self._unsupported_settings()['error'])
+        return manager
+
     def sdk_snapshot(self):
+        if self.sdk is None:
+            return self._unsupported_settings(packages=[], packages_root='', index_root='', config_path='',
+                                              revision='missing', config_revision='missing')
         try:
             snapshot = self.sdk.snapshot()
         except SdkUsageError as exc:
@@ -245,33 +266,38 @@ class WebUIApplication(object):
         return snapshot
 
     def sdk_plan(self, body):
-        return self.sdk.plan(body)
+        return self._require_manager(self.sdk).plan(body)
 
     def sdk_apply(self, body):
+        sdk = self._require_manager(self.sdk)
         if not isinstance(body, dict) or set(body) - set(['plan_id', 'confirm_remove']) or 'plan_id' not in body:
             raise UsageError('SDK apply request must contain plan_id and optional confirm_remove')
         confirm_remove = body.get('confirm_remove', [])
-        return self.sdk.start_apply(body['plan_id'], confirm_remove)
+        return sdk.start_apply(body['plan_id'], confirm_remove)
 
     def sdk_task(self, task_id):
-        return self.sdk.task(task_id)
+        return self._require_manager(self.sdk).task(task_id)
 
     def sdk_cancel_task(self, task_id):
-        return self.sdk.cancel_task(task_id)
+        return self._require_manager(self.sdk).cancel_task(task_id)
 
     def toolchain_snapshot(self):
+        if self.toolchains is None:
+            return self._unsupported_settings(entries=[], detected=[], config_path='')
         return self.toolchains.snapshot()
 
     def add_toolchain(self, body):
-        return self.toolchains.add(body)
+        return self._require_manager(self.toolchains).add(body)
 
     def update_toolchain(self, name, body):
-        return self.toolchains.update(name, body)
+        return self._require_manager(self.toolchains).update(name, body)
 
     def remove_toolchain(self, name):
-        return self.toolchains.remove(name)
+        return self._require_manager(self.toolchains).remove(name)
 
     def context_menu_snapshot(self):
+        if self.context_menu is None:
+            return self._unsupported_settings(supported=False, installed=False, locations=[])
         return self.context_menu.snapshot()
 
     def network_snapshot(self):
@@ -349,10 +375,10 @@ class WebUIApplication(object):
         }
 
     def install_context_menu(self):
-        return self.context_menu.install()
+        return self._require_manager(self.context_menu).install()
 
     def remove_context_menu(self):
-        return self.context_menu.remove()
+        return self._require_manager(self.context_menu).remove()
 
     def market_status(self):
         self._require_market()

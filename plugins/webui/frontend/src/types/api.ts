@@ -331,6 +331,8 @@ export interface DetectedToolchain {
 }
 
 export interface ToolchainSnapshot {
+  available?: boolean
+  error?: string
   platform: string
   config_path: string
   entries: ToolchainEntry[]

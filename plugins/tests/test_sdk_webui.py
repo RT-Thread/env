@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 from http.cookiejar import CookieJar
+from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
@@ -371,11 +372,12 @@ endif
         self.assertEqual(kconfig.parse(os.path.join(self.scripts, ".config"))[0]["ver"], "v1")
 
     def test_http_api_plan_apply_task_and_csrf(self):
-        server = WebUIServer(
-            env_root=self.root,
-            workspace=self.root,
-            launcher_dir=os.path.join(self.root, "launchers"),
-        )
+        with mock.patch("platform.system", return_value="Windows" if os.name == "nt" else "Linux"):
+            server = WebUIServer(
+                env_root=self.root,
+                workspace=self.root,
+                launcher_dir=os.path.join(self.root, "launchers"),
+            )
         server.application.sdk.downloader = self._download
         thread = __import__("threading").Thread(target=server.serve_forever, daemon=True)
         thread.start()
