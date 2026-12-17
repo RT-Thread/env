@@ -18,7 +18,7 @@ import time
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from ..errors import PluginError, StateError, UsageError
-from ..backend import BackendUnavailableError
+from ..backend import BACKEND_TOKEN_HEADER, BackendUnavailableError
 from ..paths import path_is_within
 from ..market import (
     MarketClient,
@@ -953,15 +953,16 @@ class EnvWebUIRequestHandler(BaseHTTPRequestHandler):
         target = '/' + '/'.join(target_parts)
         if parsed.query:
             target += '?' + parsed.query
-        port = self.application.service.backend_port(plugin_id, self.application.workspace)
-        return plugin_id, port, target
+        port, token = self.application.service.backend_endpoint(plugin_id, self.application.workspace)
+        return port, token, target
 
     def _plugin_http_proxy(self, method, parsed):
-        _plugin_id, port, target = self._backend_target(parsed)
+        port, token, target = self._backend_target(parsed)
         body = b''
         if method in ('POST', 'PUT', 'PATCH', 'DELETE'):
             body = self._read_body(256 * 1024 * 1024) if self.headers.get('Content-Length') else b''
         headers = {
+            BACKEND_TOKEN_HEADER: token,
             'Host': '127.0.0.1:%d' % port,
             'Accept': self.headers.get('Accept', '*/*'),
             'User-Agent': self.headers.get('User-Agent', 'EnvWebUI/1.0'),
@@ -1020,7 +1021,7 @@ class EnvWebUIRequestHandler(BaseHTTPRequestHandler):
         return not origin or origin == 'null' or hmac.compare_digest(origin, expected)
 
     def _plugin_websocket_proxy(self, parsed):
-        _plugin_id, port, target = self._backend_target(parsed)
+        port, token, target = self._backend_target(parsed)
         upstream = socket.create_connection(('127.0.0.1', port), timeout=10)
         upstream.settimeout(None)
         key = self.headers.get('Sec-WebSocket-Key', '')
@@ -1030,6 +1031,7 @@ class EnvWebUIRequestHandler(BaseHTTPRequestHandler):
         request = [
             'GET %s HTTP/1.1' % target,
             'Host: 127.0.0.1:%d' % port,
+            '%s: %s' % (BACKEND_TOKEN_HEADER, token),
             'Upgrade: websocket',
             'Connection: Upgrade',
             'Sec-WebSocket-Key: %s' % key,
