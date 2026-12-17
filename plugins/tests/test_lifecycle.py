@@ -2,10 +2,13 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
+from plugins import launchers as launchers_module
 from plugins.errors import CommandConflictError, CompatibilityError, StateError, TransactionError, UsageError
 from plugins.installer import PluginInstaller
 from plugins.launchers import LauncherManager
@@ -14,6 +17,7 @@ from plugins.package import canonical_json, write_integrity
 from plugins.service import PluginService
 from plugins.store import StateStore
 from plugins.tests.helpers import EXAMPLES, build_example, copy_project, rewrite_zip, update_manifest
+from plugins.tests.test_launchers import _FakeClock
 
 
 class FailingStore(StateStore):
@@ -337,6 +341,83 @@ class LifecycleTest(unittest.TestCase):
         while not os.path.exists(path) and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertTrue(os.path.exists(path), 'expected marker was not created: %s' % path)
+
+
+class StaleRunningMarkerUninstallTest(unittest.TestCase):
+    """Uninstall must not deadlock on a ``.running`` marker of a dead process."""
+
+    PLUGIN_ID = 'org.rt-thread.examples.hello'
+    COMMAND = 'env-plugin-hello'
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.env_root = os.path.join(self.temporary.name, 'env')
+        self.launcher_dir = os.path.join(self.temporary.name, 'launchers')
+        self.packages = os.path.join(self.temporary.name, 'packages')
+        os.makedirs(self.packages)
+        self.package = build_example('1.0.0', self.packages)
+        self.service = PluginService(env_root=self.env_root, launcher_dir=self.launcher_dir, system='windows')
+        self.service.install(self.package, allow_unsigned=True)
+        self.launcher = self.service.installer.launchers.path(self.COMMAND)
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def marker(self, pid, content=None):
+        path = os.path.join(self.launcher_dir, '.env-plugin-launcher-%s.%s.running' % (self.COMMAND, pid))
+        with open(path, 'w', encoding='ascii') as output:
+            output.write(str(pid) if content is None else content)
+        return path
+
+    def dead_pid(self):
+        process = subprocess.Popen([sys.executable, '-c', 'pass'])
+        process.wait()
+        return process.pid
+
+    def test_uninstall_discards_stale_marker(self):
+        pid = self.dead_pid()
+        path = self.marker(pid)
+        started = time.monotonic()
+        result = self.service.uninstall(self.PLUGIN_ID)
+        elapsed = time.monotonic() - started
+        self.assertTrue(result['uninstalled'])
+        self.assertFalse(os.path.exists(path))
+        self.assertFalse(os.path.exists(self.launcher))
+        self.assertEqual(self.service.list(), [])
+        self.assertLess(elapsed, 5.0, 'a stale marker must not block uninstall for the full timeout')
+
+    def test_uninstall_still_blocked_by_live_marker(self):
+        path = self.marker(os.getpid())
+        clock = _FakeClock()
+        with mock.patch.object(launchers_module, 'time', clock):
+            with self.assertRaisesRegex(TransactionError, 'cannot remove launcher while it is running'):
+                self.service.uninstall(self.PLUGIN_ID)
+        self.assertTrue(os.path.exists(path))
+        self.assertTrue(os.path.exists(self.launcher))
+        self.assertEqual(self.service.info(self.PLUGIN_ID)['version'], '1.0.0')
+
+    def test_uninstall_still_blocked_when_only_the_parent_is_alive(self):
+        """The detached watcher waits for the parent, so it decides the marker."""
+        path = self.marker(self.dead_pid(), content=str(os.getpid()))
+        clock = _FakeClock()
+        with mock.patch.object(launchers_module, 'time', clock):
+            with self.assertRaisesRegex(TransactionError, 'cannot remove launcher while it is running'):
+                self.service.uninstall(self.PLUGIN_ID)
+        self.assertTrue(os.path.exists(path))
+        self.assertTrue(os.path.exists(self.launcher))
+        self.assertEqual(self.service.info(self.PLUGIN_ID)['version'], '1.0.0')
+
+    def test_uninstall_still_blocked_by_a_corrupt_marker_name(self):
+        path = os.path.join(self.launcher_dir, '.env-plugin-launcher-%s.corrupt.running' % self.COMMAND)
+        with open(path, 'w', encoding='ascii') as output:
+            output.write(str(self.dead_pid()))
+        clock = _FakeClock()
+        with mock.patch.object(launchers_module, 'time', clock):
+            with self.assertRaisesRegex(TransactionError, 'cannot remove launcher while it is running'):
+                self.service.uninstall(self.PLUGIN_ID)
+        self.assertTrue(os.path.exists(path))
+        self.assertTrue(os.path.exists(self.launcher))
+        self.assertEqual(self.service.info(self.PLUGIN_ID)['version'], '1.0.0')
 
 
 def build_example_project(project, output):

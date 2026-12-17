@@ -8,12 +8,162 @@ import shutil
 import sys
 import tempfile
 import time
+from collections import namedtuple
 
 from .errors import CommandConflictError, TransactionError
 from .manifest import is_windows_reserved_command
 
 
 MARKER = 'ENV_PLUGIN_LAUNCHER_V1'
+RUNNING_PREFIX = '.env-plugin-launcher-'
+RUNNING_SUFFIX = '.running'
+
+# Windows process probe constants, matching the watcher embedded in the helper.
+WINDOWS_SYNCHRONIZE = 0x00100000
+WINDOWS_ERROR_ACCESS_DENIED = 5
+WINDOWS_ERROR_INVALID_PARAMETER = 87
+WINDOWS_WAIT_OBJECT_0 = 0x00000000
+WINDOWS_WAIT_TIMEOUT = 0x00000102
+MAX_PID = 0xFFFFFFFF
+
+# The helper writes a single decimal pid into the marker. Content longer than
+# this limit is rejected instead of being parsed from a truncated read.
+MARKER_CONTENT_LIMIT = 64
+
+_WINDOWS_KERNEL32 = None
+
+_Marker = namedtuple('_Marker', ('identity', 'content', 'helper_pid', 'parent_pid'))
+
+
+def _parse_pid(text):
+    """Return a usable pid parsed from ``text`` or ``None`` when unusable."""
+    text = (text or '').strip()
+    if not text or len(text) > 10 or not text.isascii() or not text.isdigit():
+        return None
+    pid = int(text)
+    return pid if 0 < pid <= MAX_PID else None
+
+
+def _read_marker(path, command):
+    """Return what a ``.running`` marker records, or ``None`` when unusable.
+
+    The Windows helper names the marker after its own pid and writes the pid of
+    the process that invoked it into the file, so a marker describes two
+    processes and both have to be gone before the marker can be treated as
+    stale. ``None`` means the marker proves nothing, which covers a foreign
+    name, an unparsable pid, an unreadable file and content longer than
+    ``MARKER_CONTENT_LIMIT``; callers must then keep waiting.
+    """
+    name = os.path.basename(path)
+    prefix = '%s%s.' % (RUNNING_PREFIX, command)
+    if not (name.startswith(prefix) and name.endswith(RUNNING_SUFFIX)):
+        return None
+    helper_pid = _parse_pid(name[len(prefix):len(name) - len(RUNNING_SUFFIX)])
+    if helper_pid is None:
+        return None
+    try:
+        identity = os.stat(path)
+        with open(path, 'r', encoding='ascii') as marker:
+            content = marker.read(MARKER_CONTENT_LIMIT + 1)
+    except (OSError, UnicodeDecodeError):
+        return None
+    if len(content) > MARKER_CONTENT_LIMIT:
+        return None
+    parent_pid = _parse_pid(content)
+    if parent_pid is None:
+        return None
+    return _Marker(identity, content, helper_pid, parent_pid)
+
+
+def _marker_identity(marker):
+    """Return the comparable file identity recorded for a marker."""
+    identity = marker.identity
+    return identity.st_ino, identity.st_dev, identity.st_size, identity.st_mtime_ns
+
+
+def _marker_processes_are_gone(marker):
+    """Return True only when both processes a marker records are provably dead.
+
+    Anything else keeps the marker blocking: a live process, a pid whose state
+    cannot be decided, and a marker that could not be read at all.
+    """
+    if marker is None:
+        return False
+    if _process_is_alive(marker.helper_pid) is not False:
+        return False
+    return _process_is_alive(marker.parent_pid) is False
+
+
+def _windows_kernel32():
+    global _WINDOWS_KERNEL32
+    if _WINDOWS_KERNEL32 is None:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        _WINDOWS_KERNEL32 = kernel32
+    return _WINDOWS_KERNEL32
+
+
+def _windows_process_is_alive(pid, kernel32=None, get_last_error=None):
+    """Probe a Windows process without terminating or signalling it."""
+    if pid is None or pid <= 0 or pid > MAX_PID:
+        # ctypes would truncate a larger pid to a DWORD, and OpenProcess
+        # reports error 87 for pid 0, which would look exactly like a dead
+        # process.
+        return None
+    if kernel32 is None:
+        import ctypes
+
+        kernel32 = _windows_kernel32()
+        if get_last_error is None:
+            get_last_error = ctypes.get_last_error
+    try:
+        handle = kernel32.OpenProcess(WINDOWS_SYNCHRONIZE, False, pid)
+    except (OSError, OverflowError, ValueError):
+        return None
+    if not handle:
+        error = get_last_error() if get_last_error is not None else 0
+        if error == WINDOWS_ERROR_INVALID_PARAMETER:
+            return False
+        if error == WINDOWS_ERROR_ACCESS_DENIED:
+            return True
+        return None
+    try:
+        state = kernel32.WaitForSingleObject(handle, 0)
+    finally:
+        kernel32.CloseHandle(handle)
+    if state == WINDOWS_WAIT_OBJECT_0:
+        return False
+    if state == WINDOWS_WAIT_TIMEOUT:
+        return True
+    return None
+
+
+def _process_is_alive(pid):
+    """Return True when the process still runs, False when it is gone and
+    None when liveness cannot be decided safely."""
+    if pid is None or pid <= 0 or pid > MAX_PID:
+        return None
+    if os.name == 'nt':
+        return _windows_process_is_alive(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    except (OverflowError, ValueError):
+        return None
+    return True
 
 
 class LauncherManager(object):
@@ -166,12 +316,43 @@ class LauncherManager(object):
             raise TransactionError("cannot remove launcher %s: %s" % (path, exc))
 
     def _wait_for_running_command(self, command):
-        pattern = os.path.join(self.paths.launchers, '.env-plugin-launcher-%s.*.running' % command)
+        pattern = os.path.join(self.paths.launchers, '%s%s.*%s' % (RUNNING_PREFIX, command, RUNNING_SUFFIX))
         deadline = time.monotonic() + 10.0
-        while glob.glob(pattern):
+        while True:
+            blocked = False
+            for marker in glob.glob(pattern):
+                if not self._discard_stale_marker(marker, command):
+                    blocked = True
+            # Rescan after every pass: a marker removed above can be recreated
+            # by a new instance, so only an empty rescan ends the wait.
+            if not blocked and not glob.glob(pattern):
+                return
             if time.monotonic() >= deadline:
                 raise TransactionError("cannot remove launcher while it is running: %s" % command)
             time.sleep(0.05)
+
+    def _discard_stale_marker(self, path, command):
+        """Delete a marker whose helper and parent processes are both gone.
+
+        The marker is read again right before it is unlinked, because a new
+        launcher that reused the pid may have recreated the file in the
+        meantime and deleting that marker would hide a running command. A
+        marker that changed is kept; this shortens the race window, it cannot
+        close it.
+        """
+        marker = _read_marker(path, command)
+        if not _marker_processes_are_gone(marker):
+            return False
+        current = _read_marker(path, command)
+        if current is None or current.content != marker.content:
+            return False
+        if _marker_identity(current) != _marker_identity(marker):
+            return False
+        try:
+            os.unlink(path)
+        except OSError:
+            return False
+        return True
 
     def _windows_helper_content(self, command):
         values = {
