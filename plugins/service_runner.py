@@ -44,7 +44,10 @@ def main(argv=None):
     try:
         import uvicorn
     except ImportError as exc:
-        raise RuntimeError('plugin service requires uvicorn') from exc
+        raise RuntimeError(
+            'plugin service requires uvicorn, which Env declares as a host dependency; '
+            'reinstall Env into this Python environment to restore it'
+        ) from exc
     uvicorn.run(app, host=args.host, port=args.port, log_level='warning')
     return 0
 
