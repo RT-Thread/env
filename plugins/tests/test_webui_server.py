@@ -5,6 +5,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -639,9 +640,60 @@ class WebUIServerTest(unittest.TestCase):
             self.assertEqual(response.headers['Content-Type'], 'image/svg+xml')
             self.assertIn('<svg', response.read().decode('utf-8'))
 
+    @unittest.skipUnless(importlib.util.find_spec('uvicorn'), 'requires uvicorn')
+    def test_backend_auth_is_private_to_the_host(self):
+        self.authenticate()
+        plugin_id = 'org.example.service'
+        service = self.server.application.service
+        workspace = self.server.application.workspace
+        manifest = mock.Mock(version='1.0.0', service={
+            'entry': 'example_backend:create', 'health_path': '/health', 'start_timeout': 5,
+        })
+        with open(os.path.join(self.temporary.name, 'example_backend.py'), 'w') as output:
+            output.write("""
+import os
+assert '_ENV_PLUGIN_BACKEND_TOKEN' not in os.environ
+
+def create(context, host, port):
+    # Exercise uvicorn's legacy ASGI 2 adapter as well as the host wrapper.
+    def app(scope):
+        assert scope['type'] == 'http'
+        assert b'x-env-plugin-token' not in dict(scope['headers'])
+        async def respond(receive, send):
+            await send({'type': 'http.response.start', 'status': 200, 'headers': []})
+            await send({'type': 'http.response.body', 'body': b'ok'})
+        return respond
+    return app
+""")
+        plugin = (None, manifest, self.temporary.name, set())
+        with mock.patch.object(service.backend, '_plugin', return_value=plugin):
+            port = service.backend_port(plugin_id, workspace)
+            for headers in ({}, {'X-Env-Plugin-Token': 'wrong'}):
+                connection = HTTPConnection('127.0.0.1', port, timeout=5)
+                try:
+                    connection.request('GET', '/health', headers=headers)
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, 401)
+                    self.assertIn('error', json.loads(response.read()))
+                finally:
+                    connection.close()
+
+            request = Request(self.server.url + 'plugins/' + plugin_id + '/backend/data',
+                              headers={'Origin': self.origin, 'X-Env-Plugin-Token': 'forged'})
+            with self.opener.open(request, timeout=5) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.read(), b'ok')
+
+            current = service.backend._services[plugin_id]
+            self.assertNotIn(current['token'], ' '.join(current['process'].args))
+            service.stop_backend(plugin_id)
+            service.backend_port(plugin_id, workspace)
+            self.assertNotEqual(current['token'], service.backend._services[plugin_id]['token'])
+
     def test_websocket_proxy_forwards_standard_negotiation_headers(self):
         handler = object.__new__(EnvWebUIRequestHandler)
         handler.headers = {
+            'X-Env-Plugin-Token': 'forged',
             'Sec-WebSocket-Key': 'test-key',
             'Sec-WebSocket-Version': '13',
             'Sec-WebSocket-Protocol': 'env.plugin.v1',
@@ -649,13 +701,15 @@ class WebUIServerTest(unittest.TestCase):
         }
         handler.connection = mock.Mock()
         handler.close_connection = False
-        handler._backend_target = mock.Mock(return_value=('org.example.service', 4321, '/events'))
+        handler._backend_target = mock.Mock(return_value=(4321, 'internal', '/events'))
         upstream = mock.Mock()
         with mock.patch('plugins.webui.server.socket.create_connection', return_value=upstream), mock.patch(
             'plugins.webui.server._read_http_headers', return_value=b'HTTP/1.1 101 Switching Protocols\r\n\r\n'
         ), mock.patch('plugins.webui.server._relay_stream'):
             handler._plugin_websocket_proxy(urlparse('/plugins/org.example.service/backend/events'))
         request = upstream.sendall.call_args[0][0].decode('ascii')
+        self.assertIn('X-Env-Plugin-Token: internal\r\n', request)
+        self.assertNotIn('forged', request)
         self.assertIn('Sec-WebSocket-Protocol: env.plugin.v1\r\n', request)
         self.assertIn('Sec-WebSocket-Extensions: permessage-deflate\r\n', request)
 

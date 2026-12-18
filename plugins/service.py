@@ -65,6 +65,9 @@ class PluginService(object):
     def backend_port(self, plugin_id, workspace):
         return self.backend.ensure(plugin_id, workspace)
 
+    def backend_endpoint(self, plugin_id, workspace):
+        return self.backend.endpoint(plugin_id, workspace)
+
     def stop_backend(self, plugin_id):
         self.backend.stop(plugin_id)
 
