@@ -69,6 +69,11 @@ export const api = {
   shutdown: (): Promise<Record<string, unknown>> => request('/api/v1/shutdown', { method: 'POST', json: {} }),
   plugins: (): Promise<EnvPlugin[]> => request('/api/v1/plugins'),
   workspace: (): Promise<WorkspaceSnapshot> => request('/api/v1/workspace'),
+  setWorkspace: (path: string): Promise<WorkspaceSnapshot> => request('/api/v1/workspace', { method: 'PUT', json: { path } }),
+  setPluginWorkspace: (id: string, path: string): Promise<EnvPlugin> => request(
+    `/api/v1/plugins/${encodeURIComponent(id)}/workspace`,
+    { method: 'PUT', json: { path } },
+  ),
   workspaceDocument: (path?: string): Promise<WorkspaceDocument | null> => request(
     `/api/v1/workspace/document${path ? `?path=${encodeURIComponent(path)}` : ''}`,
   ),

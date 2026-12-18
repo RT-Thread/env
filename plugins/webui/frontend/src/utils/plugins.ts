@@ -42,6 +42,32 @@ export function installedPluginFor(installed: EnvPlugin[], plugin?: Partial<EnvP
   return installed.find((item) => item.id === plugin?.id)
 }
 
+/** A plugin stays in the sidebar only when its manifest asks for it. */
+export function isSidebarResident(plugin?: Partial<EnvPlugin> | null): boolean {
+  return plugin?.webui?.sidebar === true
+}
+
+/**
+ * Sidebar entries are the plugins that ask for a permanent slot plus the
+ * plugins opened during this session. Nothing here is remembered across
+ * reloads, so the sidebar never grows back on its own.
+ */
+export function sidebarEntries(
+  plugins: EnvPlugin[],
+  openPluginIds: Iterable<string> = [],
+): EnvPlugin[] {
+  const opened = new Set(openPluginIds)
+  const available = plugins.filter((plugin) => plugin.enabled !== false)
+  const entries = new Map<string, EnvPlugin>()
+  for (const plugin of available) {
+    if (isSidebarResident(plugin)) entries.set(plugin.id, plugin)
+  }
+  for (const plugin of available) {
+    if (opened.has(plugin.id)) entries.set(plugin.id, plugin)
+  }
+  return Array.from(entries.values())
+}
+
 export function hostBackendContext(
   asset?: PluginAssetContext | null,
   pageUrl?: string,

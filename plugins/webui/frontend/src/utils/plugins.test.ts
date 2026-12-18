@@ -1,6 +1,31 @@
 import { describe, expect, it } from 'vitest'
 import { iconMap } from '../constants'
-import { hostBackendContext, iconFor } from './plugins'
+import type { EnvPlugin } from '../types/api'
+import { hostBackendContext, iconFor, isSidebarResident, sidebarEntries } from './plugins'
+
+function plugin(id: string, extra: Partial<EnvPlugin> = {}): EnvPlugin {
+  return {
+    id,
+    name: id,
+    version: '1.0.0',
+    description: '',
+    author: { name: 'test' },
+    enabled: true,
+    commands: [],
+    permissions: [],
+    granted_permissions: [],
+    compatibility_issues: [],
+    signing_status: 'signed',
+    ...extra,
+  }
+}
+
+function webuiPlugin(id: string, extra: Partial<EnvPlugin> = {}): EnvPlugin {
+  return plugin(id, {
+    webui: { entry: 'frontend/index.html', icon: 'tools' },
+    ...extra,
+  })
+}
 
 describe('hostBackendContext', () => {
   it('returns browser-ready HTTP and WebSocket endpoints', () => {
@@ -49,5 +74,40 @@ describe('plugin icons', () => {
     expect(iconFor({
       webui: { entry: 'frontend/index.html', icon: { type: 'svg', path: 'frontend/icon.svg' } },
     })).toBe(iconFor({}))
+  })
+})
+
+describe('sidebar entries', () => {
+  it('reads residency from the plugin manifest only', () => {
+    expect(isSidebarResident({ webui: { entry: 'frontend/index.html', sidebar: true } })).toBe(true)
+    expect(isSidebarResident({ webui: { entry: 'frontend/index.html' } })).toBe(false)
+    expect(isSidebarResident(null)).toBe(false)
+  })
+
+  it('hides plugins that did not ask for a permanent slot', () => {
+    const entries = sidebarEntries([
+      webuiPlugin('plain'),
+      plugin('cli-only'),
+      webuiPlugin('resident', { webui: { entry: 'frontend/index.html', icon: 'tools', sidebar: true } }),
+    ])
+    expect(entries.map((item) => item.id)).toEqual(['resident'])
+  })
+
+  it('adds plugins opened during this session without remembering them', () => {
+    const entries = sidebarEntries([webuiPlugin('opened')], ['opened'])
+    expect(entries.map((item) => item.id)).toEqual(['opened'])
+    expect(sidebarEntries([webuiPlugin('opened')])).toEqual([])
+  })
+
+  it('lists resident plugins first and skips disabled ones', () => {
+    const entries = sidebarEntries([
+      webuiPlugin('opened'),
+      webuiPlugin('resident', { webui: { entry: 'frontend/index.html', icon: 'tools', sidebar: true } }),
+      webuiPlugin('disabled', {
+        enabled: false,
+        webui: { entry: 'frontend/index.html', icon: 'tools', sidebar: true },
+      }),
+    ], ['opened'])
+    expect(entries.map((item) => item.id)).toEqual(['resident', 'opened'])
   })
 })

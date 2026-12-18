@@ -19,6 +19,7 @@ export interface PluginWebUi {
   entry: string
   icon?: string | PluginIconAsset
   keep_alive?: boolean
+  sidebar?: boolean
   launch_requirements?: PluginLaunchRequirement
 }
 
@@ -73,6 +74,8 @@ export interface PluginHostContext {
   language: string
   backend: PluginHostBackendContext | null
   features: string[]
+  workspacePath?: string
+  envWorkspacePath?: string
 }
 
 export interface Compatibility {
@@ -95,6 +98,7 @@ export interface EnvPlugin {
   granted_permissions: string[]
   missing_required_permissions?: string[]
   workspace_ready?: boolean
+  workspace_path?: string
   launch_requirements_status?: PluginLaunchRequirementResult
   compatibility?: Compatibility
   compatibility_issues: string[]

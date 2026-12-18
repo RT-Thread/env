@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { spawn } from 'node:child_process'
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 
@@ -14,6 +14,15 @@ let probePackage
 let keepAlivePackage
 
 test.describe.configure({ mode: 'serial' })
+
+async function openInstalledPlugin(page, name) {
+  const card = page.locator('.installed-card').filter({ hasText: name })
+  await card.getByRole('button', { name: '打开' }).click()
+  const dialog = page.getByRole('dialog', { name: `打开 ${name}` })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '打开' }).click()
+  await expect(dialog).toHaveCount(0)
+}
 
 async function run(command, args, options) {
   const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -153,7 +162,7 @@ test('desktop installs and opens a local WebUI package', async ({ browser }) => 
   await buildCard.getByRole('button', { name: '详情' }).click()
   await expect(page.getByRole('dialog').getByRole('heading', { name: 'Build Insight' })).toBeVisible()
   await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
-  await buildCard.getByRole('button', { name: '打开' }).click()
+  await openInstalledPlugin(page, 'Build Insight')
 
   const pluginFrame = page.locator('iframe[title="Build Insight"]')
   await expect(pluginFrame).toBeVisible()
@@ -636,7 +645,7 @@ test('keep-alive plugin preserves iframe state while navigating', async ({ brows
 
   const qualityCard = page.locator('.installed-card').filter({ hasText: 'Quality Gate' })
   await expect(qualityCard).toBeVisible()
-  await qualityCard.getByRole('button', { name: '打开' }).click()
+  await openInstalledPlugin(page, 'Quality Gate')
   const qualityFrame = page.locator('iframe[title="Quality Gate"]')
   const stateInput = qualityFrame.contentFrame().getByLabel('页面状态')
   await expect(stateInput).toBeVisible()
@@ -667,10 +676,82 @@ test('keep-alive plugin preserves iframe state while navigating', async ({ brows
   await qualityCardAfterNavigation.getByRole('button', { name: '更多插件操作' }).click()
   await page.getByRole('menuitem', { name: '启用' }).click()
   await expect(qualityCardAfterNavigation.getByText('已启用', { exact: true })).toBeVisible()
-  await qualityCardAfterNavigation.getByRole('button', { name: '打开' }).click()
+  await openInstalledPlugin(page, 'Quality Gate')
   await expect(qualityFrame).toBeVisible()
   expect(await page.evaluate((frame) => frame !== document.querySelector('iframe[title="Quality Gate"]'), retainedFrame)).toBe(true)
 
+  await context.close()
+})
+
+test('sidebar keeps resident plugins and forgets session entries on a fresh start', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, storageState: authenticatedState })
+  const page = await context.newPage()
+  await page.goto(new URL('/', launchUrl).toString())
+
+  await expect(page.locator('.plugin-navigation').getByText('Build Insight', { exact: true })).toHaveCount(1)
+  await expect(page.locator('.plugin-navigation').getByText('Quality Gate', { exact: true })).toHaveCount(0)
+
+  await page.getByRole('button', { name: '插件中心', exact: true }).click()
+  await page.getByRole('tab', { name: '已安装' }).click()
+  await openInstalledPlugin(page, 'Quality Gate')
+  await expect(page.locator('.plugin-navigation').getByText('Quality Gate', { exact: true })).toHaveCount(1)
+
+  await page.getByRole('button', { name: '项目首页', exact: true }).click()
+  await expect(page.locator('.plugin-navigation').getByText('Quality Gate', { exact: true })).toHaveCount(1)
+
+  await page.goto(new URL('/', launchUrl).toString())
+  await expect(page.locator('.plugin-navigation').getByText('Build Insight', { exact: true })).toHaveCount(1)
+  await expect(page.locator('.plugin-navigation').getByText('Quality Gate', { exact: true })).toHaveCount(0)
+  await context.close()
+})
+
+test('opening a plugin can switch the plugin or Env working directory', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, storageState: authenticatedState })
+  const page = await context.newPage()
+  await page.goto(new URL('/', launchUrl).toString())
+
+  const pluginDirectory = resolve(temporaryRoot, 'plugin-workspace')
+  const envDirectory = resolve(temporaryRoot, 'env-workspace')
+  await mkdir(pluginDirectory, { recursive: true })
+  await mkdir(envDirectory, { recursive: true })
+
+  await page.getByRole('button', { name: '插件中心', exact: true }).click()
+  await page.getByRole('tab', { name: '已安装' }).click()
+
+  await page.locator('.installed-card').filter({ hasText: 'Quality Gate' }).getByRole('button', { name: '打开' }).click()
+  const pluginDialog = page.getByRole('dialog', { name: '打开 Quality Gate' })
+  await pluginDialog.getByText('仅切换该插件路径', { exact: true }).click()
+  await pluginDialog.getByPlaceholder('目标目录的绝对路径').fill(pluginDirectory)
+  await pluginDialog.getByRole('button', { name: '打开' }).click()
+  await expect(pluginDialog).toHaveCount(0)
+
+  await page.getByRole('button', { name: '插件中心', exact: true }).click()
+  await page.getByRole('tab', { name: '已安装' }).click()
+  await expect(
+    page.locator('.installed-card').filter({ hasText: 'Quality Gate' }).getByText(`当前路径：${pluginDirectory}`),
+  ).toBeVisible()
+  await expect(
+    page.locator('.installed-card').filter({ hasText: 'Build Insight' }).getByText(`当前路径：${pluginDirectory}`),
+  ).toHaveCount(0)
+
+  await page.locator('.installed-card').filter({ hasText: 'Build Insight' }).getByRole('button', { name: '打开' }).click()
+  const envDialog = page.getByRole('dialog', { name: '打开 Build Insight' })
+  await envDialog.getByText('切换 Env 当前路径', { exact: true }).click()
+  await envDialog.getByPlaceholder('目标目录的绝对路径').fill(envDirectory)
+  await envDialog.getByRole('button', { name: '打开' }).click()
+  await expect(envDialog).toHaveCount(0)
+
+  await page.getByRole('button', { name: '插件中心', exact: true }).click()
+  await page.getByRole('tab', { name: '已安装' }).click()
+  await expect(
+    page.locator('.installed-card').filter({ hasText: 'Build Insight' }).getByText(`当前路径：${envDirectory}`),
+  ).toBeVisible()
+  await expect(
+    page.locator('.installed-card').filter({ hasText: 'Quality Gate' }).getByText(`当前路径：${pluginDirectory}`),
+  ).toBeVisible()
+
+  await page.getByRole('button', { name: '项目首页', exact: true }).click()
+  await expect(page.locator('.workspace-path')).toHaveText(envDirectory)
   await context.close()
 })
 

@@ -73,6 +73,7 @@ def _init_metadata(target, args):
             args.author,
             args.register_command,
             args.webui,
+            args.sidebar,
         )
     )
     metadata = {
@@ -87,6 +88,7 @@ def _init_metadata(target, args):
         'author': defaults['author'] if args.author is None else args.author,
         'register_command': True if args.register_command is None else args.register_command,
         'webui': False if args.webui is None else args.webui,
+        'sidebar': bool(args.sidebar),
     }
     if not explicit and _interactive_terminal():
         print('Create an Env plugin project. Press Enter to accept a default.')
@@ -102,8 +104,12 @@ def _init_metadata(target, args):
                 metadata['description'] = '%s Env plugin' % metadata['name']
         metadata['register_command'] = _prompt_yes_no('Register a command?', True)
         metadata['webui'] = _prompt_yes_no('Create a WebUI page?', False)
+        if metadata['webui']:
+            metadata['sidebar'] = _prompt_yes_no('Keep it in the Env WebUI sidebar?', False)
     if not metadata['register_command'] and not metadata['webui']:
         raise UsageError('a plugin must provide a command or a WebUI page')
+    if metadata['sidebar'] and not metadata['webui']:
+        raise UsageError('--sidebar requires a WebUI page')
     return metadata
 
 
@@ -118,6 +124,12 @@ def _parser():
     init.add_argument('--version')
     init.add_argument('--description')
     init.add_argument('--author')
+    init.add_argument(
+        '--sidebar',
+        action='store_true',
+        default=None,
+        help='keep the plugin entry in the Env WebUI sidebar (requires --with-webui)',
+    )
     command_options = init.add_mutually_exclusive_group()
     command_options.add_argument(
         '--with-command', '--command',
