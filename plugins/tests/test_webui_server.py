@@ -90,6 +90,20 @@ class WebUIServerTest(unittest.TestCase):
         with self.opener.open(request) as response:
             return json.loads(response.read().decode('utf-8'))['data']
 
+    def install_example(self, project, name, update=None):
+        directory = os.path.join(self.temporary.name, name)
+        copy_project(os.path.join(EXAMPLES, project), directory)
+        if update is not None:
+            update_manifest(directory, update)
+        package = build_project(directory, os.path.join(self.temporary.name, name + '-packages'))
+        upload = self.upload_package(package)
+        _, plugin = self.request_json(
+            '/api/v1/plugins/install',
+            method='POST',
+            body={'upload_id': upload['upload_id'], 'allow_unsigned': True},
+        )
+        return plugin
+
     def test_session_csrf_and_local_package_lifecycle(self):
         with self.assertRaises(HTTPError) as unauthenticated:
             urlopen(self.server.url + 'api/v1/session')
@@ -332,6 +346,91 @@ class WebUIServerTest(unittest.TestCase):
         _, plugins = self.request_json('/api/v1/plugins')
         plugin = next(item for item in plugins if item['id'] == 'org.rt-thread.build-insight')
         self.assertTrue(plugin['workspace_ready'])
+
+    def test_manifest_sidebar_flag_is_exposed_for_the_sidebar(self):
+        self.authenticate()
+        self.install_example(
+            'build-insight-1.0.0',
+            'sidebar-resident',
+            lambda data: data['webui'].update({'sidebar': True}),
+        )
+        self.install_example(
+            'quality-gate-1.0.0',
+            'sidebar-plain',
+            lambda data: data['compatibility'].update({'platforms': ['any'], 'architectures': ['any']}),
+        )
+
+        _, plugins = self.request_json('/api/v1/plugins')
+        resident = next(item for item in plugins if item['id'] == 'org.rt-thread.build-insight')
+        plain = next(item for item in plugins if item['id'] == 'org.env-community.quality-gate')
+        self.assertTrue(resident['webui']['sidebar'])
+        self.assertFalse(plain['webui'].get('sidebar'))
+
+    def test_plugin_workspace_paths_are_independent_and_not_persisted(self):
+        self.authenticate()
+        self.install_example('build-insight-1.0.0', 'workspace-build')
+        self.install_example(
+            'quality-gate-1.0.0',
+            'workspace-gate',
+            lambda data: data['compatibility'].update({'platforms': ['any'], 'architectures': ['any']}),
+        )
+
+        build_path = os.path.join(self.temporary.name, 'build-workspace')
+        gate_path = os.path.join(self.temporary.name, 'gate-workspace')
+        os.makedirs(build_path)
+        os.makedirs(gate_path)
+
+        _, build = self.request_json(
+            '/api/v1/plugins/org.rt-thread.build-insight/workspace',
+            method='PUT',
+            body={'path': build_path},
+        )
+        _, gate = self.request_json(
+            '/api/v1/plugins/org.env-community.quality-gate/workspace',
+            method='PUT',
+            body={'path': gate_path},
+        )
+        self.assertEqual(build['workspace_path'], build_path)
+        self.assertEqual(gate['workspace_path'], gate_path)
+
+        _, workspace = self.request_json('/api/v1/workspace')
+        self.assertEqual(workspace['path'], self.temporary.name)
+
+        with open(
+            os.path.join(self.temporary.name, 'env', 'var', 'plugins', 'state-v1.json'),
+            encoding='utf-8',
+        ) as source:
+            state = source.read()
+        self.assertNotIn(build_path, state)
+        self.assertNotIn(gate_path, state)
+
+        _, restored = self.request_json(
+            '/api/v1/plugins/org.rt-thread.build-insight/workspace',
+            method='PUT',
+            body={'path': ''},
+        )
+        self.assertEqual(restored['workspace_path'], self.temporary.name)
+
+    def test_env_workspace_can_move_for_the_session(self):
+        self.authenticate()
+        self.install_example('build-insight-1.0.0', 'env-workspace-plugin')
+        target = os.path.join(self.temporary.name, 'env-root')
+        os.makedirs(target)
+
+        _, workspace = self.request_json('/api/v1/workspace', method='PUT', body={'path': target})
+        self.assertEqual(workspace['path'], target)
+
+        _, plugins = self.request_json('/api/v1/plugins')
+        plugin = next(item for item in plugins if item['id'] == 'org.rt-thread.build-insight')
+        self.assertEqual(plugin['workspace_path'], target)
+
+        with self.assertRaises(HTTPError) as invalid:
+            self.request_json(
+                '/api/v1/workspace',
+                method='PUT',
+                body={'path': os.path.join(target, 'missing')},
+            )
+        self.assertEqual(invalid.exception.code, 400)
 
     def test_catalog_and_remote_package_sources_are_rejected(self):
         self.authenticate()

@@ -43,6 +43,7 @@ Plugin WebUI declarations use this shape:
     "icon": "chart-no-axes-combined",
     "frontend_sdk": ">=1.0.0,<2.0.0",
     "keep_alive": false,
+    "sidebar": true,
     "launch_requirements": {
       "all": [
         {"type": "file", "pattern": "rtconfig.py"},
@@ -61,6 +62,11 @@ the plugin iframe mounted while navigating between WebUI pages, preserving
 browser-local page state. It is released when the plugin is disabled, upgraded,
 uninstalled, or the WebUI exits.
 
+`sidebar` is optional and defaults to `false`. Only plugins that declare it keep
+a permanent entry in the left navigation. Every other plugin is opened from the
+plugin center and joins the left navigation with its icon and label while its
+page is open; Env does not remember that entry after a restart.
+
 Instead of a registered icon identifier, `webui.icon` may reference a bundled
 image:
 
@@ -75,11 +81,13 @@ the declared file is present in the package and serves it through the same
 tokenized plugin asset prefix used by the WebUI.
 
 `launch_requirements` is optional and describes files or directories that must
-exist below the current WebUI workspace for the plugin to appear in the left
-navigation. `pattern` is a safe POSIX-relative path or glob. A `file` or
-`directory` node matches only that type; `all`, `any` and `not` combine nodes.
-The plugin remains available from the plugin center when requirements are not
-satisfied, so users can inspect or open it without changing the manifest.
+exist below the plugin workspace for the plugin to be considered applicable.
+The check runs against the directory the plugin currently works in, so a plugin
+pointed at its own directory is evaluated there. `pattern` is a safe
+POSIX-relative path or glob. A `file` or `directory` node matches only that
+type; `all`, `any` and `not` combine nodes. The plugin remains available from
+the plugin center when requirements are not satisfied, so users can inspect or
+open it without changing the manifest.
 
 Plugins that provide a long-running local HTTP/WebSocket backend may declare a
 supervised service:

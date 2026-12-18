@@ -59,6 +59,21 @@ class ManifestTest(unittest.TestCase):
         self.assertIn('architecture mips is not supported', issues)
         self.assertEqual(len(issues), 2, 'py3 source wheels should accept the current Python 3 ABI')
 
+    def test_webui_sidebar_flag_is_validated(self):
+        data = json.loads(self.content.decode('utf-8'))
+        data['webui'] = {
+            'entry': 'frontend/index.html',
+            'icon': 'tools',
+            'frontend_sdk': '>=1.0.0,<2.0.0',
+            'sidebar': True,
+        }
+        manifest = validate_manifest(data)
+        self.assertTrue(manifest.webui['sidebar'])
+
+        data['webui']['sidebar'] = 'yes'
+        with self.assertRaisesRegex(ManifestError, 'manifest.webui.sidebar'):
+            validate_manifest(data)
+
     def test_service_manifest_is_validated_and_exposed(self):
         data = json.loads(self.content.decode('utf-8'))
         data['service'] = {

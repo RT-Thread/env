@@ -362,6 +362,11 @@
           "default": false,
           "description": "Keep the WebUI iframe mounted while navigating in Env"
         },
+        "sidebar": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep the plugin entry permanently visible in the Env WebUI sidebar"
+        },
         "launch_requirements": {
           "$ref": "#/$defs/launchRequirement",
           "description": "Workspace files or directories required for the WebUI to appear in navigation"

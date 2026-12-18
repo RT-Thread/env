@@ -7,6 +7,8 @@ layout without requiring Node.js or external frontend dependencies.
 ## Project layout
 
 - `manifest.json`: plugin identity, compatibility, permissions, CLI and WebUI declarations.
+  The WebUI block sets `"sidebar": true`, so this plugin keeps a permanent
+  entry in the Env WebUI left navigation.
 - `frontend/index.html`: WebUI entry served by the Env host.
 - `frontend/plugin.js`: versioned `postMessage` handshake with the host.
 - `frontend/styles.css`: responsive light and dark theme styles.

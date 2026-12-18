@@ -45,6 +45,7 @@ def default_manifest(
     author='Plugin Author',
     register_command=True,
     webui=False,
+    sidebar=False,
 ):
     if description is None:
         description = '%s Env plugin' % name
@@ -90,6 +91,10 @@ def default_manifest(
             'frontend_sdk': '>=1.0.0,<2.0.0',
             'keep_alive': False,
         }
+        if sidebar:
+            manifest['webui']['sidebar'] = True
+    elif sidebar:
+        raise UsageError('a sidebar entry requires a WebUI page')
     return manifest
 
 
@@ -112,6 +117,7 @@ def init_project(
     author=None,
     register_command=True,
     webui=False,
+    sidebar=False,
 ):
     directory = os.path.abspath(directory)
     defaults = default_project_values(directory)
@@ -123,6 +129,8 @@ def init_project(
     ensure_target_available(directory)
     if not register_command and not webui:
         raise UsageError('a plugin must provide a command or a WebUI page')
+    if sidebar and not webui:
+        raise UsageError('a sidebar entry requires a WebUI page')
     os.makedirs(directory, exist_ok=True)
     manifest = validate_manifest(
         default_manifest(
@@ -133,6 +141,7 @@ def init_project(
             author,
             register_command=register_command,
             webui=webui,
+            sidebar=sidebar,
         )
     )
     package = module_name(plugin_id)

@@ -96,6 +96,7 @@ button, input, select { letter-spacing: 0; }
 .nav-icon { display: grid; width: 26px; height: 26px; place-items: center; border-radius: 5px; background: #3b4d46; color: #9be2d9; }
 .nav-icon svg { width: 15px; }
 .nav-icon .plugin-image-icon { width: 18px; height: 18px; object-fit: contain; }
+.nav-entry.resident-entry .nav-icon { box-shadow: inset 0 0 0 1px rgba(155, 226, 217, .45); }
 .nav-warning { width: 7px; height: 7px; border-radius: 50%; background: #e58a4f; }
 .nav-empty { padding: 14px 10px; color: var(--sidebar-muted); font-size: 12px; }
 .sidebar-footer { padding: 8px; border-top: 1px solid rgba(255,255,255,.1); }
@@ -183,8 +184,18 @@ button, input, select { letter-spacing: 0; }
 .description { min-height: 42px; margin: 16px 0 13px; color: var(--muted); line-height: 1.55; }
 .metadata { display: flex; min-width: 0; flex-wrap: wrap; gap: 7px 15px; color: var(--muted); font-size: 11px; }
 .metadata span { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }
+.card-path { margin: 11px 0 0; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: auto; padding-top: 18px; }
 .installed-card { min-height: 218px; }
+.open-dialog { display: grid; gap: 14px; }
+.open-path-list { display: grid; gap: 8px; margin: 0; }
+.open-path-list > div { display: grid; grid-template-columns: 108px minmax(0, 1fr); align-items: baseline; gap: 10px; }
+.open-path-list dt { color: var(--muted); font-size: 12px; }
+.open-path-list dd { margin: 0; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.open-path-list code { overflow-wrap: anywhere; }
+.open-scope { display: grid; gap: 8px; }
+.open-scope .el-radio { height: auto; margin: 0; }
+.open-hint { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .settings-view { width: min(900px, 100%); justify-self: center; }
 .settings-tabs > .el-tabs__header { margin-bottom: 18px; }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; border-bottom: 1px solid var(--line); padding: 20px 0; }

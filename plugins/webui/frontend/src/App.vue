@@ -67,9 +67,11 @@ import {
   diagnosisReasons,
   hostBackendContext,
   installedPluginFor as findInstalledPlugin,
+  isSidebarResident,
   marketActionLabel,
   marketStateClass,
   marketStateLabel,
+  sidebarEntries,
 } from './utils/plugins'
 import { isCloseWebUIShortcut } from './utils/shortcuts'
 import { communityWebsites, isCommunityView } from './utils/community'
@@ -104,6 +106,7 @@ const actionBusy = ref(false)
 const sidebarOpen = ref(false)
 const sidebarCollapsed = ref(localStorage.getItem('env-sidebar-collapsed') === 'true')
 const currentView = ref('home')
+const openedPluginIds = ref(new Set<string>())
 const navigationCollapsed = computed(() => sidebarCollapsed.value)
 const mountedCommunityViews = ref(new Set<string>())
 const closing = ref(false)
@@ -137,6 +140,11 @@ const upgradeUnsignedConsent = ref(false)
 const upgradeStage = ref('选择本地包')
 const manageVisible = ref(false)
 const managedPlugin = ref<EnvPlugin | null>(null)
+const openDialogVisible = ref(false)
+const openTarget = ref<EnvPlugin | null>(null)
+const openScope = ref<'none' | 'plugin' | 'env'>('none')
+const openPath = ref('')
+const openBusy = ref(false)
 const permissionSelection = ref<string[]>([])
 const diagnostic = ref<DoctorResult | null>(null)
 const uninstallVisible = ref(false)
@@ -195,7 +203,7 @@ function pluginAsset(plugin?: Partial<EnvPlugin> | null) {
 
 const marketEnabled = computed(() => Boolean(session.value?.market?.enabled))
 const webuiPlugins = computed(() => installed.value.filter((item) => item.enabled && item.webui))
-const navigablePlugins = computed(() => webuiPlugins.value.filter((item) => item.workspace_ready !== false))
+const sidebarPlugins = computed(() => sidebarEntries(installed.value, openedPluginIds.value))
 const mountedWebsites = computed(() => communityWebsites.filter((website) => mountedCommunityViews.value.has(website.id)))
 const activePlugin = computed(() => installed.value.find((item) => item.id === currentView.value))
 const buildRunning = computed(() => ['queued', 'running'].includes(buildTask.value?.status || ''))
@@ -686,6 +694,7 @@ function go(view: string, forceReload = false) {
     iframeState.value = 'idle'
     return
   }
+  openedPluginIds.value = new Set([...openedPluginIds.value, view])
   if (plugin.webui.keep_alive) {
     mountedKeepAlivePluginIds.value = new Set([...mountedKeepAlivePluginIds.value, view])
     if (!forceReload && iframeStates.value[view] === 'ready') {
@@ -695,6 +704,57 @@ function go(view: string, forceReload = false) {
     }
   }
   startPluginCheck(view)
+}
+
+function sidebarTitle(plugin: EnvPlugin): string {
+  return isSidebarResident(plugin) ? `${plugin.name}（常驻侧边栏）` : `${plugin.name}（本次会话）`
+}
+
+function openPluginDialog(plugin: EnvPlugin) {
+  openTarget.value = plugin
+  openScope.value = 'none'
+  openPath.value = plugin.workspace_path || workspace.value?.path || ''
+  openDialogVisible.value = true
+}
+
+function onOpenScopeChange(scope: string | number | boolean | undefined) {
+  if (scope === 'plugin') openPath.value = openTarget.value?.workspace_path || workspace.value?.path || ''
+  if (scope === 'env') openPath.value = workspace.value?.path || ''
+}
+
+function applyPlugin(plugin: EnvPlugin) {
+  installed.value = installed.value.map((item) => (item.id === plugin.id ? plugin : item))
+}
+
+async function confirmOpenPlugin() {
+  const plugin = openTarget.value
+  if (!plugin) return
+  const scope = openScope.value
+  const target = openPath.value.trim()
+  if (scope !== 'none' && !target) {
+    ElMessage.warning('请填写目标目录')
+    return
+  }
+  openBusy.value = true
+  try {
+    if (scope === 'plugin') {
+      applyPlugin(await api.setPluginWorkspace(plugin.id, target))
+    } else if (scope === 'env') {
+      await api.setWorkspace(target)
+      const [nextPlugins, nextWorkspace] = await Promise.all([api.plugins(), api.workspace()])
+      installed.value = nextPlugins
+      workspace.value = nextWorkspace
+      // The running build belongs to the previous workspace.
+      stopBuildPolling()
+      buildTask.value = null
+    }
+    openDialogVisible.value = false
+    go(plugin.id, true)
+  } catch (error) {
+    ElMessage.error(error.message)
+  } finally {
+    openBusy.value = false
+  }
 }
 
 function showDetail(plugin) {
@@ -969,6 +1029,8 @@ function sendPluginContext(pluginId = activePlugin.value?.id) {
     language: 'zh-CN',
     backend,
     features: backend ? ['backend.http', 'backend.websocket'] : [],
+    workspacePath: plugin.workspace_path || workspace.value?.path,
+    envWorkspacePath: workspace.value?.path,
   }
   frame.contentWindow.postMessage({
     type: 'env.host.context',
@@ -1053,20 +1115,20 @@ onBeforeUnmount(() => {
             <span class="nav-icon"><Reading /></span>
             <span>{{ website.title }}</span>
           </button>
-          <div class="nav-heading"><span>已安装插件</span><b>{{ navigablePlugins.length }}</b></div>
+          <div class="nav-heading"><span>侧边栏插件</span><b>{{ sidebarPlugins.length }}</b></div>
           <button
-            v-for="plugin in navigablePlugins"
+            v-for="plugin in sidebarPlugins"
             :key="plugin.id"
             class="nav-entry"
-            :class="{ active: currentView === plugin.id }"
-            :title="navigationCollapsed ? plugin.name : undefined"
+            :class="{ active: currentView === plugin.id, 'resident-entry': isSidebarResident(plugin) }"
+            :title="navigationCollapsed ? sidebarTitle(plugin) : undefined"
             @click="go(plugin.id)"
           >
             <span class="nav-icon"><PluginIcon :plugin="plugin" :asset="pluginAsset(plugin)" /></span>
             <span>{{ plugin.name }}</span>
-            <i v-if="plugin.missing_required_permissions.length" class="nav-warning" title="需要恢复权限"></i>
+            <i v-if="plugin.missing_required_permissions?.length" class="nav-warning" title="需要恢复权限"></i>
           </button>
-          <div v-if="!navigablePlugins.length" class="nav-empty">尚无可打开的插件</div>
+          <div v-if="!sidebarPlugins.length" class="nav-empty">在插件中心打开插件后会显示在这里</div>
         </nav>
 
         <div class="sidebar-footer">
@@ -1196,11 +1258,13 @@ onBeforeUnmount(() => {
                     <span>{{ plugin.webui ? 'WebUI' : 'CLI' }}</span>
                     <span>{{ commandNames(plugin).join(' · ') || '无命令入口' }}</span>
                     <span>{{ plugin.signing_status === 'unsigned' ? '未签名' : '签名已验证' }}</span>
+                    <span v-if="plugin.webui && isSidebarResident(plugin)">常驻侧边栏</span>
                     <span v-if="plugin.workspace_ready === false">启动条件未满足，但仍可从插件中心打开</span>
                   </div>
+                  <p v-if="plugin.webui" class="card-path">当前路径：{{ plugin.workspace_path || workspace?.path || '-' }}</p>
                   <div class="card-actions">
                     <el-button @click="showDetail(plugin)">详情</el-button>
-                    <el-button v-if="plugin.webui && plugin.enabled" :icon="Platform" @click="go(plugin.id)">打开</el-button>
+                    <el-button v-if="plugin.webui && plugin.enabled" :icon="Platform" @click="openPluginDialog(plugin)">打开</el-button>
                     <el-button :icon="Operation" @click="openManage(plugin)">管理</el-button>
                     <el-dropdown trigger="click">
                       <el-button :icon="MoreFilled" circle aria-label="更多插件操作" />
@@ -1586,6 +1650,26 @@ onBeforeUnmount(() => {
       <template #footer>
         <el-button :disabled="toolchainBusy" @click="closeToolchainEditor">取消</el-button>
         <el-button class="sdk-primary-action sdk-action-button" type="primary" :loading="toolchainBusy" :disabled="!toolchainForm.name.trim() || !toolchainForm.path.trim()" @click="saveToolchain">{{ toolchainEditingName ? '保存修改' : '保存配置' }}</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="openDialogVisible" width="min(560px, calc(100vw - 28px))" :title="`打开 ${openTarget?.name || ''}`" align-center destroy-on-close>
+      <div class="open-dialog">
+        <dl class="open-path-list">
+          <div><dt>Env 当前路径</dt><dd><code>{{ workspace?.path || '-' }}</code></dd></div>
+          <div><dt>该插件当前路径</dt><dd><code>{{ openTarget?.workspace_path || workspace?.path || '-' }}</code></dd></div>
+        </dl>
+        <el-radio-group v-model="openScope" class="open-scope" @change="onOpenScopeChange">
+          <el-radio value="none">不切换路径</el-radio>
+          <el-radio value="plugin">仅切换该插件路径</el-radio>
+          <el-radio value="env">切换 Env 当前路径</el-radio>
+        </el-radio-group>
+        <el-input v-if="openScope !== 'none'" v-model="openPath" class="open-path-input" placeholder="目标目录的绝对路径" clearable />
+        <p class="open-hint">路径只对本次 WebUI 会话有效：Env 下次启动仍使用启动目录，不同插件可以各自使用不同路径。</p>
+      </div>
+      <template #footer>
+        <el-button :disabled="openBusy" @click="openDialogVisible = false">取消</el-button>
+        <el-button type="primary" class="sdk-primary-action sdk-action-button" :loading="openBusy" @click="confirmOpenPlugin">打开</el-button>
       </template>
     </el-dialog>
 

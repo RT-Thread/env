@@ -399,7 +399,7 @@ def validate_manifest(data):
         _keys(
             webui,
             ['entry', 'icon', 'frontend_sdk'],
-            ['keep_alive', 'launch_requirements'],
+            ['keep_alive', 'launch_requirements', 'sidebar'],
             'manifest.webui',
         )
         _validate_frontend_asset_path(webui['entry'], 'manifest.webui.entry', '.html')
@@ -407,6 +407,8 @@ def validate_manifest(data):
         _string(webui['frontend_sdk'], 'manifest.webui.frontend_sdk')
         if 'keep_alive' in webui:
             _boolean(webui['keep_alive'], 'manifest.webui.keep_alive')
+        if 'sidebar' in webui:
+            _boolean(webui['sidebar'], 'manifest.webui.sidebar')
         if 'launch_requirements' in webui:
             _validate_launch_requirement(webui['launch_requirements'], 'manifest.webui.launch_requirements')
 

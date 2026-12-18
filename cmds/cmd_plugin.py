@@ -64,7 +64,9 @@ def cmd(args):
         elif operation == 'uninstall':
             detail = ' and delete its configuration/data/cache' if args.purge_data else ' and retain its data'
             _confirm('Uninstall %s%s?' % (args.plugin_id, detail), args.yes)
-            result = service.uninstall(args.plugin_id, purge_data=args.purge_data)
+            result = service.uninstall(
+                args.plugin_id, purge_data=args.purge_data, wait=args.wait
+            )
         elif operation == 'enable':
             result = service.enable(args.plugin_id)
         elif operation == 'disable':
@@ -160,6 +162,13 @@ def add_parser(sub):
     uninstall = operations.add_parser('uninstall', help='uninstall a plugin')
     uninstall.add_argument('plugin_id')
     uninstall.add_argument('--purge-data', action='store_true', help='also delete plugin configuration, data and cache')
+    uninstall.add_argument(
+        '--wait',
+        type=float,
+        default=0.0,
+        metavar='SECONDS',
+        help='wait up to SECONDS for running plugin commands to exit before failing',
+    )
     _add_output_arguments(uninstall, include_yes=True)
 
     for name in ('enable', 'disable', 'info'):

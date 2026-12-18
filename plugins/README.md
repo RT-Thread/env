@@ -320,6 +320,7 @@ files under `frontend/`:
     "icon": "puzzle",
     "frontend_sdk": ">=1.0.0,<2.0.0",
     "keep_alive": false,
+    "sidebar": true,
     "launch_requirements": {
       "all": [
         {"type": "file", "pattern": "rtconfig.py"},
@@ -337,6 +338,30 @@ files under `frontend/`:
 plugin should keep its iframe mounted while navigating between WebUI pages,
 preserving browser-local page state. The iframe is released when the plugin is
 disabled, upgraded, uninstalled, or the WebUI exits.
+
+`sidebar` is optional and defaults to `false`. Set it to `true` when the plugin
+should keep a permanent entry in the left navigation.
+
+#### Sidebar entries and working directories
+
+The left navigation lists the plugins that ask for a permanent slot
+(`webui.sidebar`) plus the plugins opened during the current session, so it
+stays readable when many plugins are installed. A session entry shows the icon
+and the label of the plugin while its page is open; Env does not remember it
+after a restart.
+
+Plugins are opened from the plugin center. The open dialog offers three path
+choices:
+
+- keep the current paths;
+- point this plugin at another directory, which becomes the workspace root of
+  that plugin for this session;
+- move the Env workspace to another directory, which becomes the default
+  workspace of every plugin that has no own directory.
+
+Every plugin may use a different directory. The choices apply to the running
+WebUI session only: Env starts again with the directory it was launched from,
+and per-plugin directories are never written to the plugin state.
 
 The `icon` can also reference an image bundled below `frontend/`:
 

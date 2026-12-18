@@ -90,6 +90,10 @@ class WebUIApplication(object):
         self.workspace = os.path.abspath(workspace or os.getcwd())
         if not os.path.isdir(self.workspace):
             raise UsageError("WebUI workspace is not a directory: %s" % self.workspace)
+        # Per-plugin workspace overrides live for the current WebUI session only.
+        # They are never written to the plugin state, so the next start falls
+        # back to the workspace Env was launched from.
+        self.plugin_paths = {}
         self.static_root = os.path.abspath(static_root or os.path.join(os.path.dirname(__file__), 'static'))
         self.launch_token = secrets.token_urlsafe(32)
         self.stop_token = secrets.token_urlsafe(32)
@@ -179,9 +183,10 @@ class WebUIApplication(object):
         required = set(permission['name'] for permission in result.get('permissions', []) if permission['required'])
         result['missing_required_permissions'] = sorted(required - set(result.get('granted_permissions', [])))
         webui = result.get('webui') or {}
+        result['workspace_path'] = self.workspace_for(result.get('id'))
         if webui:
             launch_status = evaluate_launch_requirements(
-                self.workspace,
+                result['workspace_path'],
                 webui.get('launch_requirements'),
             )
             result['workspace_ready'] = launch_status['satisfied']
@@ -357,6 +362,47 @@ class WebUIApplication(object):
             'kconfig_plugin': kconfig_plugin,
             'home_document': self.documents.home_path(),
         }
+
+    def workspace_for(self, plugin_id=None):
+        """Return the workspace root a plugin runs against."""
+        if plugin_id:
+            override = self.plugin_paths.get(plugin_id)
+            if override:
+                return override
+        return self.workspace
+
+    def set_workspace(self, path):
+        """Move the Env workspace to another directory for this session."""
+        target = self._validated_directory(path, 'workspace')
+        if target != self.workspace:
+            self.workspace = target
+            # A running build belongs to the previous workspace, so stop it
+            # before the manager and the documents are replaced.
+            self.build_manager.close()
+            self.build_manager = BuildTaskManager(target)
+            self.documents = WorkspaceDocuments(target)
+            # Plugin backends inherit the Env workspace, so they have to
+            # restart before they observe the new directory.
+            self.service.stop_backends()
+        return self.workspace_snapshot()
+
+    def set_plugin_workspace(self, plugin_id, path):
+        """Pin one plugin to its own workspace root for this session."""
+        record = self.service.info(plugin_id)
+        if path is None or (isinstance(path, str) and not path.strip()):
+            self.plugin_paths.pop(plugin_id, None)
+        else:
+            self.plugin_paths[plugin_id] = self._validated_directory(path, 'plugin workspace')
+        self.service.stop_backend(plugin_id)
+        return record
+
+    def _validated_directory(self, path, label):
+        if not isinstance(path, str) or not path.strip():
+            raise UsageError('%s path must be a non-empty string' % label)
+        candidate = os.path.abspath(os.path.expanduser(path.strip()))
+        if not os.path.isdir(candidate):
+            raise UsageError('%s path is not a directory: %s' % (label, candidate))
+        return candidate
 
     def start_build(self):
         return self.build_manager.start()
@@ -740,6 +786,12 @@ class EnvWebUIRequestHandler(BaseHTTPRequestHandler):
         if method == 'GET' and path == '/api/v1/workspace':
             self._json(self.application.workspace_snapshot())
             return
+        if method == 'PUT' and path == '/api/v1/workspace':
+            body = self._read_json()
+            if set(body) != set(['path']):
+                raise UsageError('workspace request must contain one path field')
+            self._json(self.application.set_workspace(body['path']))
+            return
         if method == 'GET' and path == '/api/v1/workspace/document':
             self._json(self.application.documents.read(_first(query, 'path', None)))
             return
@@ -830,6 +882,13 @@ class EnvWebUIRequestHandler(BaseHTTPRequestHandler):
                 operation = self.application.service.enable if body['enabled'] else self.application.service.disable
                 result = operation(plugin_id)
                 self._json(self.application._public_plugin(self.application.service.info(result['id'])))
+                return
+            if method == 'PUT' and len(segments) == 5 and segments[4] == 'workspace':
+                body = self._read_json()
+                if set(body) != set(['path']):
+                    raise UsageError('plugin workspace request must contain one path field')
+                result = self.application.set_plugin_workspace(plugin_id, body['path'])
+                self._json(self.application._public_plugin(result))
                 return
             if method == 'PUT' and len(segments) == 5 and segments[4] == 'permissions':
                 body = self._read_json()
@@ -953,7 +1012,9 @@ class EnvWebUIRequestHandler(BaseHTTPRequestHandler):
         target = '/' + '/'.join(target_parts)
         if parsed.query:
             target += '?' + parsed.query
-        port, token = self.application.service.backend_endpoint(plugin_id, self.application.workspace)
+        port, token = self.application.service.backend_endpoint(
+            plugin_id, self.application.workspace_for(plugin_id)
+        )
         return port, token, target
 
     def _plugin_http_proxy(self, method, parsed):

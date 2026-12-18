@@ -264,13 +264,71 @@ class LifecycleTest(unittest.TestCase):
             time.sleep(0.01)
         self.assertTrue(os.path.exists(marker), 'plugin command did not start')
         started = time.monotonic()
-        self.service.uninstall('org.rt-thread.examples.hello')
+        self.service.uninstall('org.rt-thread.examples.hello', wait=5.0)
         elapsed = time.monotonic() - started
         stdout, stderr = process.communicate(timeout=2.0)
         self.assertEqual(process.returncode, 0, stderr)
         self.assertIn('finished', stdout)
         self.assertGreater(elapsed, 0.5)
         self.assertFalse(os.path.exists(self.launcher()))
+
+    def test_uninstall_fails_fast_when_command_is_running(self):
+        project = copy_project(
+            os.path.join(EXAMPLES, 'hello-1.0.0'),
+            os.path.join(self.temporary.name, 'running-fast'),
+        )
+        source_path = os.path.join(project, 'src', 'env_plugin_hello', 'cli.py')
+        with open(source_path, 'w', encoding='utf-8') as source:
+            source.write(
+                'import os\n'
+                'import time\n\n'
+                'def health_check():\n'
+                '    return 0\n\n'
+                'def main(argv, context):\n'
+                '    marker = os.path.join(context.data_dir, "started")\n'
+                '    open(marker, "w").close()\n'
+                '    release = os.path.join(context.data_dir, "release")\n'
+                '    while not os.path.exists(release):\n'
+                '        time.sleep(0.01)\n'
+                '    print("finished")\n'
+                '    return 0\n'
+            )
+        package = build_example_project(project, self.packages)
+        self.service.install(package, allow_unsigned=True)
+        data_dir = os.path.join(
+            self.env_root,
+            'var',
+            'plugins',
+            'data',
+            'org.rt-thread.examples.hello',
+        )
+        process = subprocess.Popen(
+            [self.launcher()],
+            cwd=self.temporary.name,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+        )
+        try:
+            marker = os.path.join(data_dir, 'started')
+            deadline = time.monotonic() + 5.0
+            while not os.path.exists(marker) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(os.path.exists(marker), 'plugin command did not start')
+            started = time.monotonic()
+            with self.assertRaisesRegex(StateError, 'still running'):
+                self.service.uninstall('org.rt-thread.examples.hello')
+            self.assertLess(time.monotonic() - started, 2.0)
+            self.assertTrue(os.path.exists(self.launcher()))
+            with open(os.path.join(data_dir, 'release'), 'w') as release:
+                release.write('release')
+            process.communicate(timeout=2.0)
+            self.service.uninstall('org.rt-thread.examples.hello')
+            self.assertFalse(os.path.exists(self.launcher()))
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
 
     def test_command_allows_multiple_instances(self):
         project = copy_project(os.path.join(EXAMPLES, 'hello-1.0.0'), os.path.join(self.temporary.name, 'parallel'))

@@ -59,6 +59,7 @@
   "webui": {
     "entry": "frontend/index.html",
     "frontend_sdk": ">=1.0.0,<2.0.0",
-    "icon": "chart-no-axes-combined"
+    "icon": "chart-no-axes-combined",
+    "sidebar": true
   }
 }
