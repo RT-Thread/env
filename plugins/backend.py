@@ -2,6 +2,7 @@
 
 import http.client
 import os
+import secrets
 import signal
 import socket
 import subprocess
@@ -13,6 +14,10 @@ from .errors import StateError, UsageError
 from .hostenv import copy_host_environment
 from .manifest import validate_manifest
 from .store import FileLock, StateStore
+
+
+BACKEND_TOKEN_ENV = '_ENV_PLUGIN_BACKEND_TOKEN'
+BACKEND_TOKEN_HEADER = 'X-Env-Plugin-Token'
 
 
 class BackendUnavailableError(RuntimeError):
@@ -27,11 +32,15 @@ class BackendServiceManager(object):
         self._services = {}
 
     def ensure(self, plugin_id, workspace):
+        return self.endpoint(plugin_id, workspace)[0]
+
+    def endpoint(self, plugin_id, workspace):
+        # Keep the port and credential from the same service generation.
         workspace = os.path.abspath(workspace)
         with self._lock:
             current = self._services.get(plugin_id)
             if current and current['workspace'] == workspace and current['process'].poll() is None:
-                return current['port']
+                return current['port'], current['token']
             if current:
                 self._stop_locked(plugin_id, current)
             _record, manifest, install_dir, permissions = self._plugin(plugin_id)
@@ -46,6 +55,8 @@ class BackendServiceManager(object):
             site_packages = os.path.join(install_dir, 'site-packages')
             module_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             environment = _service_environment(site_packages, module_root)
+            token = secrets.token_urlsafe(32)
+            environment[BACKEND_TOKEN_ENV] = token
             command = [
                 sys.executable,
                 '-m',
@@ -84,10 +95,10 @@ class BackendServiceManager(object):
                 log_file.close()
                 raise
             log_file.close()
-            service = {'process': process, 'port': port, 'workspace': workspace, 'log': log_path}
+            service = {'process': process, 'port': port, 'workspace': workspace, 'log': log_path, 'token': token}
             self._services[plugin_id] = service
             try:
-                _wait_health(process, port, manifest.service['health_path'], manifest.service['start_timeout'])
+                _wait_health(process, port, manifest.service['health_path'], manifest.service['start_timeout'], token)
             except BackendUnavailableError:
                 self._stop_locked(plugin_id, service)
                 self._services.pop(plugin_id, None)
@@ -96,7 +107,7 @@ class BackendServiceManager(object):
                 self._stop_locked(plugin_id, service)
                 self._services.pop(plugin_id, None)
                 raise BackendUnavailableError('plugin backend did not become ready')
-            return port
+            return port, token
 
     def stop(self, plugin_id):
         with self._lock:
@@ -167,7 +178,7 @@ def _free_port():
         probe.close()
 
 
-def _wait_health(process, port, path, timeout):
+def _wait_health(process, port, path, timeout, token):
     deadline = time.monotonic() + timeout
     last_error = 'service did not become ready'
     while time.monotonic() < deadline:
@@ -175,7 +186,7 @@ def _wait_health(process, port, path, timeout):
             raise BackendUnavailableError('plugin service exited with status %s' % process.returncode)
         try:
             connection = http.client.HTTPConnection('127.0.0.1', port, timeout=0.5)
-            connection.request('GET', path)
+            connection.request('GET', path, headers={BACKEND_TOKEN_HEADER: token})
             response = connection.getresponse()
             response.read()
             connection.close()
