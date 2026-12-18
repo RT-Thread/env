@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import PurePosixPath
 
@@ -40,6 +41,64 @@ def _sha256_file(path):
 def _remove_tree(path):
     if path and os.path.isdir(path):
         shutil.rmtree(path, ignore_errors=True)
+
+
+def _lock_is_busy(exc):
+    """Tell a held non-blocking runtime lock apart from a real lock error."""
+    if isinstance(exc, BlockingIOError):
+        return True
+    return getattr(exc, 'winerror', None) == 33  # ERROR_LOCK_VIOLATION
+
+
+def _dispatcher_pids(commands):
+    """Best-effort Linux lookup of dispatcher processes running plugin commands."""
+    if not sys.platform.startswith('linux') or not commands:
+        return []
+    wanted = set(commands)
+    pids = set()
+    try:
+        entries = os.listdir('/proc')
+    except OSError:
+        return []
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        try:
+            with open('/proc/%s/cmdline' % entry, 'rb') as handle:
+                parts = [
+                    part.decode('utf-8', 'replace')
+                    for part in handle.read().split(b'\0')
+                    if part
+                ]
+        except OSError:
+            continue
+        try:
+            index = parts.index('plugins.dispatcher')
+        except ValueError:
+            continue
+        if index + 1 < len(parts) and parts[index + 1] in wanted:
+            pids.add(int(entry))
+    return sorted(pids)
+
+
+def _running_commands_message(installer, plugin_id):
+    commands = []
+    try:
+        with installer.store.lock():
+            state = installer.store.load()
+            record = state['plugins'].get(plugin_id)
+            if record is not None:
+                commands = [command['name'] for command in installer._active_commands(record)]
+    except Exception:  # diagnostics must never hide the real failure
+        pass
+    label = ', '.join(commands) or plugin_id
+    pids = _dispatcher_pids(commands)
+    if pids:
+        label += ' (pid %s)' % ', '.join(str(pid) for pid in pids)
+    return (
+        "plugin commands are still running: %s; close them or retry with --wait SECONDS"
+        % label
+    )
 
 
 class PluginInstaller(object):
@@ -154,9 +213,24 @@ class PluginInstaller(object):
                 _remove_tree(stage)
             raise
 
-    def uninstall(self, plugin_id, purge_data=False):
+    def uninstall(self, plugin_id, purge_data=False, wait=0.0):
         self.paths.ensure()
-        with FileLock(self.paths.runtime_lock(plugin_id)):
+        # Running commands hold a shared runtime lease. Wait only as long as
+        # the caller asked for, then fail with the running command names so the
+        # CLI does not look hung forever.
+        runtime_lock = FileLock(self.paths.runtime_lock(plugin_id), blocking=False)
+        deadline = time.monotonic() + max(0.0, float(wait))
+        while True:
+            try:
+                runtime_lock.__enter__()
+                break
+            except OSError as exc:
+                if not _lock_is_busy(exc):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise StateError(_running_commands_message(self, plugin_id))
+                time.sleep(0.05)
+        try:
             with self.store.lock():
                 state = self.store.load()
                 record = state['plugins'].get(plugin_id)
@@ -199,6 +273,8 @@ class PluginInstaller(object):
                     raise
                 _remove_tree(trash_root)
                 return {'id': plugin_id, 'uninstalled': True, 'data_removed': bool(purge_data)}
+        finally:
+            runtime_lock.__exit__(None, None, None)
 
     def set_enabled(self, plugin_id, enabled):
         self.paths.ensure()

@@ -35,9 +35,9 @@ class PluginService(object):
             self.stop_backend(plugin_id)
         return self.installer.install(path, allow_unsigned=allow_unsigned, upgrade=True)
 
-    def uninstall(self, plugin_id, purge_data=False):
+    def uninstall(self, plugin_id, purge_data=False, wait=0.0):
         self.stop_backend(plugin_id)
-        return self.installer.uninstall(plugin_id, purge_data=purge_data)
+        return self.installer.uninstall(plugin_id, purge_data=purge_data, wait=wait)
 
     def enable(self, plugin_id):
         return self.installer.set_enabled(plugin_id, True)
