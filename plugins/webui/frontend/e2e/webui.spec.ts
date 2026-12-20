@@ -12,6 +12,7 @@ let buildInsightPackage
 let buildInsightUpgradePackage
 let probePackage
 let keepAlivePackage
+let lifecycleContext
 
 test.describe.configure({ mode: 'serial' })
 
@@ -117,6 +118,7 @@ test.afterAll(async () => {
     serverProcess.kill('SIGINT')
     await new Promise((resolveExit) => serverProcess.once('exit', resolveExit))
   }
+  if (lifecycleContext) await lifecycleContext.close()
   if (temporaryRoot) await rm(temporaryRoot, { recursive: true, force: true })
 })
 
@@ -683,6 +685,71 @@ test('keep-alive plugin preserves iframe state while navigating', async ({ brows
   await context.close()
 })
 
+test('plugin opens in a new window and returns to the sidebar when closed', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, storageState: authenticatedState })
+  const page = await context.newPage()
+  await page.goto(new URL('/', launchUrl).toString())
+
+  const sidebar = page.locator('.plugin-navigation')
+  await expect(sidebar.getByText('Build Insight', { exact: true })).toHaveCount(1)
+
+  const popupPromise = context.waitForEvent('page')
+  await sidebar.getByRole('button', { name: '在新窗口打开 Build Insight' }).click()
+  const popup = await popupPromise
+  await expect(popup).toHaveURL(/plugin=org\.rt-thread\.build-insight/)
+  await expect(popup).toHaveURL(/popout=1/)
+  await expect(popup.locator('#env-sidebar')).toHaveCount(0)
+  const popupFrame = popup.locator('iframe[title="Build Insight"]')
+  await expect(popupFrame.contentFrame().getByRole('heading', { name: '固件构建分析' })).toBeVisible()
+  await expect(popupFrame.contentFrame().getByText('SDK 1.0.0')).toBeVisible()
+  await expect(sidebar.getByText('Build Insight', { exact: true })).toHaveCount(0)
+
+  await page.getByRole('button', { name: '插件中心', exact: true }).click()
+  const card = page.locator('.installed-card').filter({ hasText: 'Build Insight' })
+  await expect(card.getByRole('button', { name: '定位窗口' })).toBeVisible()
+  const mainUrlBeforeFocus = page.url()
+  await card.getByRole('button', { name: '定位窗口' }).click()
+  await expect(sidebar.getByText('Build Insight', { exact: true })).toHaveCount(0)
+  expect(page.url()).toBe(mainUrlBeforeFocus)
+  await expect(page.getByRole('heading', { name: '插件中心', exact: true })).toBeVisible()
+
+  await popup.close()
+  await expect(sidebar.getByText('Build Insight', { exact: true })).toHaveCount(1)
+  await expect(card.getByRole('button', { name: '定位窗口' })).toHaveCount(0)
+
+  // Session plugins are restored after the main window refreshes as well.
+  await page.getByRole('button', { name: '插件中心', exact: true }).click()
+  const qualityCard = page.locator('.installed-card').filter({ hasText: 'Quality Gate' })
+  await qualityCard.getByRole('button', { name: '打开' }).click()
+  const qualityDialog = page.getByRole('dialog', { name: '打开 Quality Gate' })
+  await qualityDialog.getByText('在新窗口中打开，并从左边栏临时移除', { exact: true }).click()
+  const sessionPopupPromise = context.waitForEvent('page')
+  await qualityDialog.getByRole('button', { name: '打开' }).click()
+  const sessionPopup = await sessionPopupPromise
+  await expect(sessionPopup).toHaveURL(/plugin=org\.env-community\.quality-gate/)
+  await expect(sessionPopup).toHaveURL(/popout=1/)
+  await page.reload()
+  await page.getByRole('button', { name: '插件中心', exact: true }).click()
+  await expect(page.locator('.installed-card').filter({ hasText: 'Quality Gate' })).toBeVisible()
+  await expect(page.locator('.sidebar-plugin-row').filter({ hasText: 'Quality Gate' })).toHaveCount(0)
+  await sessionPopup.close()
+  await expect(page.locator('.sidebar-plugin-row').filter({ hasText: 'Quality Gate' })).toHaveCount(1)
+
+  // Opening from the dialog also supports the new-window option.
+  await card.getByRole('button', { name: '打开' }).click()
+  const openDialog = page.getByRole('dialog', { name: '打开 Build Insight' })
+  await openDialog.getByText('在新窗口中打开，并从左边栏临时移除', { exact: true }).click()
+  const secondPopupPromise = context.waitForEvent('page')
+  await openDialog.getByRole('button', { name: '打开' }).click()
+  const secondPopup = await secondPopupPromise
+  await expect(secondPopup).toHaveURL(/popout=1/)
+  await expect(sidebar.getByText('Build Insight', { exact: true })).toHaveCount(0)
+  await secondPopup.close()
+  await expect(sidebar.getByText('Build Insight', { exact: true })).toHaveCount(1)
+  await context.close()
+})
+
+
 test('sidebar keeps resident plugins and forgets session entries on a fresh start', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, storageState: authenticatedState })
   const page = await context.newPage()
@@ -753,6 +820,35 @@ test('opening a plugin can switch the plugin or Env working directory', async ({
   await page.getByRole('button', { name: '项目首页', exact: true }).click()
   await expect(page.locator('.workspace-path')).toHaveText(envDirectory)
   await context.close()
+})
+
+test('closing the main window keeps the popout alive and closing the popout restores the sidebar', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, storageState: authenticatedState })
+  const page = await context.newPage()
+  await page.goto(new URL('/', launchUrl).toString())
+  const sidebar = page.locator('.plugin-navigation')
+  const resident = sidebar.locator('.sidebar-plugin-row').filter({ hasText: 'Build Insight' })
+  await expect(resident).toHaveCount(1)
+
+  const popupPromise = context.waitForEvent('page')
+  await resident.getByRole('button', { name: '在新窗口打开 Build Insight' }).click()
+  const popup = await popupPromise
+  await expect(popup.locator('iframe[title="Build Insight"]').contentFrame().getByRole('heading', { name: '固件构建分析' })).toBeVisible()
+  await expect(sidebar.getByText('Build Insight', { exact: true })).toHaveCount(0)
+
+  await page.close()
+  await popup.waitForTimeout(2500)
+  await expect(popup.locator('iframe[title="Build Insight"]').contentFrame().getByRole('heading', { name: '固件构建分析' })).toBeVisible()
+  expect(serverProcess.exitCode).toBeNull()
+
+  const reopened = await context.newPage()
+  await reopened.goto(new URL('/', launchUrl).toString())
+  await expect(reopened.locator('.plugin-navigation').getByText('Build Insight', { exact: true })).toHaveCount(0)
+  await reopened.getByRole('button', { name: '插件中心', exact: true }).click()
+  await expect(reopened.locator('.installed-card').filter({ hasText: 'Build Insight' }).getByRole('button', { name: '定位窗口' })).toBeVisible()
+  await popup.close()
+  await expect(reopened.locator('.plugin-navigation').getByText('Build Insight', { exact: true })).toHaveCount(1)
+  lifecycleContext = context
 })
 
 test('sidebar exit confirms and Ctrl+W shuts down the WebUI service', async ({ browser }) => {
