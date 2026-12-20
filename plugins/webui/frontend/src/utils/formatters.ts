@@ -79,6 +79,18 @@ export function requestedPluginId(): string {
   return value?.trim() || ''
 }
 
+export function isPopoutWindow(): boolean {
+  return new URLSearchParams(window.location.search).get('popout') === '1'
+}
+
+export function pluginPopoutUrl(pluginId: string, pageUrl?: string): string {
+  const url = new URL(pageUrl || window.location.href)
+  url.searchParams.delete('view')
+  url.searchParams.set('plugin', pluginId)
+  url.searchParams.set('popout', '1')
+  return url.toString()
+}
+
 export function requestedCommunityView(): string {
   const view = new URLSearchParams(window.location.search).get('view') || ''
   return isCommunityView(view) ? view : ''
@@ -87,6 +99,7 @@ export function requestedCommunityView(): string {
 export function syncViewUrl(view: string): void {
   const url = new URL(window.location.href)
   url.searchParams.delete('view')
+  url.searchParams.delete('popout')
   if (isCommunityView(view)) {
     url.searchParams.set('view', view)
     url.searchParams.delete('plugin')
