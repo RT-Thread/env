@@ -55,9 +55,11 @@ export function isSidebarResident(plugin?: Partial<EnvPlugin> | null): boolean {
 export function sidebarEntries(
   plugins: EnvPlugin[],
   openPluginIds: Iterable<string> = [],
+  detachedPluginIds: Iterable<string> = [],
 ): EnvPlugin[] {
   const opened = new Set(openPluginIds)
-  const available = plugins.filter((plugin) => plugin.enabled !== false)
+  const detached = new Set(detachedPluginIds)
+  const available = plugins.filter((plugin) => plugin.enabled !== false && !detached.has(plugin.id))
   const entries = new Map<string, EnvPlugin>()
   for (const plugin of available) {
     if (isSidebarResident(plugin)) entries.set(plugin.id, plugin)

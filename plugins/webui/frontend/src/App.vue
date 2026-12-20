@@ -26,11 +26,13 @@ import {
   SwitchButton,
   Tools,
   Search,
+  TopRight,
   UploadFilled,
   WarningFilled,
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, setCsrfToken } from './api'
+import { useHostPluginWindows, usePopoutWindow } from './composables/usePluginWindows'
 import {
   permissionLabels,
   stageLabels,
@@ -39,6 +41,8 @@ import {
   explainMarketError,
   formatBytes,
   formatSpeed,
+  isPopoutWindow,
+  pluginPopoutUrl,
   reasonText,
   requestedPluginId,
   requestedCommunityView,
@@ -105,8 +109,23 @@ const loading = ref(true)
 const actionBusy = ref(false)
 const sidebarOpen = ref(false)
 const sidebarCollapsed = ref(localStorage.getItem('env-sidebar-collapsed') === 'true')
-const currentView = ref('home')
+const popoutMode = isPopoutWindow()
+const initialPluginId = requestedPluginId()
+const popoutPluginId = ref(popoutMode ? initialPluginId : '')
+const currentView = ref(popoutMode ? 'plugin-popout' : 'home')
 const openedPluginIds = ref(new Set<string>())
+const pluginWindows = useHostPluginWindows(!popoutMode, (pluginId) => {
+  if (pluginId && installed.value.some((item) => item.id === pluginId && item.enabled && item.webui)) {
+    openedPluginIds.value = new Set([...openedPluginIds.value, pluginId])
+  }
+})
+usePopoutWindow(popoutMode ? popoutPluginId.value : '')
+const detachedPluginIds = pluginWindows.detachedPluginIds
+const popoutUnavailable = ref(false)
+const popoutPlugin = computed(() => (
+  popoutMode ? installed.value.find((item) => item.id === popoutPluginId.value) : undefined
+))
+const popoutActive = computed(() => Boolean(popoutMode && popoutPlugin.value))
 const navigationCollapsed = computed(() => sidebarCollapsed.value)
 const mountedCommunityViews = ref(new Set<string>())
 const closing = ref(false)
@@ -145,6 +164,7 @@ const openTarget = ref<EnvPlugin | null>(null)
 const openScope = ref<'none' | 'plugin' | 'env'>('none')
 const openPath = ref('')
 const openBusy = ref(false)
+const openPopoutOption = ref(false)
 const permissionSelection = ref<string[]>([])
 const diagnostic = ref<DoctorResult | null>(null)
 const uninstallVisible = ref(false)
@@ -159,7 +179,6 @@ const toolchainError = ref('')
 const contextMenuState = ref<ContextMenuSnapshot | null>(null)
 const contextMenuBusy = ref(false)
 type IframeState = 'idle' | 'checking' | 'loading' | 'ready' | 'timeout' | 'error'
-const iframeState = ref<IframeState>('idle')
 const iframeStates = ref<Record<string, IframeState>>({})
 const mountedKeepAlivePluginIds = ref(new Set<string>())
 const iframeElements = new Map<string, HTMLIFrameElement>()
@@ -203,9 +222,17 @@ function pluginAsset(plugin?: Partial<EnvPlugin> | null) {
 
 const marketEnabled = computed(() => Boolean(session.value?.market?.enabled))
 const webuiPlugins = computed(() => installed.value.filter((item) => item.enabled && item.webui))
-const sidebarPlugins = computed(() => sidebarEntries(installed.value, openedPluginIds.value))
+const sidebarPlugins = computed(() => sidebarEntries(
+  installed.value,
+  openedPluginIds.value,
+  detachedPluginIds.value,
+))
 const mountedWebsites = computed(() => communityWebsites.filter((website) => mountedCommunityViews.value.has(website.id)))
-const activePlugin = computed(() => installed.value.find((item) => item.id === currentView.value))
+const activePlugin = computed(() => (
+  popoutMode ? popoutPlugin.value : installed.value.find((item) => item.id === currentView.value)
+))
+const activeViewId = computed(() => (popoutMode ? popoutPluginId.value : currentView.value))
+const iframeState = computed<IframeState>(() => iframeStates.value[activeViewId.value] || 'idle')
 const buildRunning = computed(() => ['queued', 'running'].includes(buildTask.value?.status || ''))
 const buildStateLabel = computed(() => {
   if (!buildTask.value) return ''
@@ -230,6 +257,7 @@ const mountedFramePlugins = computed(() => webuiPlugins.value.filter((plugin) =>
   if (plugin.webui?.keep_alive) {
     return mountedKeepAlivePluginIds.value.has(plugin.id) && ['loading', 'ready'].includes(state)
   }
+  if (popoutMode) return plugin.id === popoutPluginId.value && ['loading', 'ready'].includes(state)
   return plugin.id === activePlugin.value?.id && ['loading', 'ready'].includes(state)
 }))
 const upgradeMismatch = computed(() => (
@@ -265,6 +293,14 @@ function closeBrowserWindow() {
   }, 150)
 }
 
+function windowClose() {
+  try {
+    window.close()
+  } catch {
+    // Some browsers block script-initiated closing outside popup contexts.
+  }
+}
+
 function connectLifecycle() {
   if (lifecycleSource || typeof EventSource === 'undefined') return
   lifecycleSource = api.lifecycle()
@@ -274,6 +310,7 @@ async function shutdownWebUI() {
   if (closing.value) return
   closing.value = true
   try {
+    pluginWindows.closeAll()
     await api.shutdown()
     closeBrowserWindow()
   } catch (error) {
@@ -303,7 +340,7 @@ async function confirmCloseWebUI() {
 }
 
 function handleKeydown(event: KeyboardEvent) {
-  if (!isCloseWebUIShortcut(event)) return
+  if (popoutMode || !isCloseWebUIShortcut(event)) return
   event.preventDefault()
   event.stopPropagation()
   void shutdownWebUI()
@@ -356,28 +393,66 @@ async function reloadAll() {
         || previous.webui?.entry !== next.webui?.entry
       )
     )) {
-      if (currentView.value === pluginId) activeFrameDiscarded = true
+      if (activeViewId.value === pluginId) activeFrameDiscarded = true
       discardPluginFrame(pluginId)
     }
   }
   mountedKeepAlivePluginIds.value = new Set(
     [...mountedKeepAlivePluginIds.value].filter((pluginId) => nextPlugins.get(pluginId)?.webui?.keep_alive),
   )
-  const requested = installedItems.find((item) => item.id === requestedPluginId())
-  if (currentView.value === 'home' || currentView.value === 'plugins') {
-    if (requested?.enabled && requested.webui) go(requested.id)
-    else if (requestedCommunityView()) go(requestedCommunityView())
-    else syncViewUrl(currentView.value)
-  }
-  if (currentView.value !== 'home' && currentView.value !== 'plugins' && currentView.value !== 'settings' && !isCommunityView(currentView.value)) {
-    const current = installedItems.find((item) => item.id === currentView.value)
-    if (!current?.enabled || !current.webui) {
-      currentView.value = 'plugins'
-      syncViewUrl('plugins')
-    } else if (activeFrameDiscarded) {
-      go(current.id)
+  if (!popoutMode) {
+    for (const pluginId of pluginWindows.pluginIds()) {
+      const next = nextPlugins.get(pluginId)
+      const previous = previousPlugins.get(pluginId)
+      if (
+        !next
+        || !next.enabled
+        || !next.webui
+        || next.missing_required_permissions?.length
+        || (previous && (
+          previous.version !== next.version
+          || Boolean(previous.webui?.keep_alive) !== Boolean(next.webui?.keep_alive)
+          || previous.webui?.entry !== next.webui?.entry
+        ))
+      ) {
+        pluginWindows.close(pluginId)
+      } else {
+        openedPluginIds.value = new Set([...openedPluginIds.value, pluginId])
+      }
     }
   }
+  if (popoutMode) {
+    const current = installedItems.find((item) => item.id === popoutPluginId.value)
+    if (!current?.enabled || !current.webui) {
+      popoutUnavailable.value = true
+    } else {
+      popoutUnavailable.value = false
+      openedPluginIds.value = new Set([...openedPluginIds.value, current.id])
+      if (current.webui.keep_alive) {
+        mountedKeepAlivePluginIds.value = new Set([...mountedKeepAlivePluginIds.value, current.id])
+      }
+      const checking = (iframeStates.value[current.id] || 'idle') === 'checking'
+      if (activeFrameDiscarded || !checking) startPluginCheck(current.id)
+      document.title = `${current.name} - RT-Thread Env`
+    }
+  } else {
+    const requested = installedItems.find((item) => item.id === requestedPluginId())
+    if (currentView.value === 'home' || currentView.value === 'plugins') {
+      if (requested?.enabled && requested.webui) go(requested.id)
+      else if (requestedCommunityView()) go(requestedCommunityView())
+      else syncViewUrl(currentView.value)
+    }
+    if (currentView.value !== 'home' && currentView.value !== 'plugins' && currentView.value !== 'settings' && !isCommunityView(currentView.value)) {
+      const current = installedItems.find((item) => item.id === currentView.value)
+      if (!current?.enabled || !current.webui) {
+        currentView.value = 'plugins'
+        syncViewUrl('plugins')
+      } else if (activeFrameDiscarded) {
+        go(current.id)
+      }
+    }
+  }
+  if (popoutMode && popoutActive.value) return
   await loadSdk()
   await Promise.all([loadToolchains(), loadContextMenu()])
   if (marketEnabled.value && pluginTab.value === 'online') await loadMarket()
@@ -638,12 +713,10 @@ function discardPluginFrame(pluginId: string) {
   mountedKeepAlivePluginIds.value = new Set(
     [...mountedKeepAlivePluginIds.value].filter((id) => id !== pluginId),
   )
-  if (currentView.value === pluginId) iframeState.value = 'idle'
 }
 
 function setIframeState(pluginId: string, state: IframeState) {
   iframeStates.value = { ...iframeStates.value, [pluginId]: state }
-  if (currentView.value === pluginId) iframeState.value = state
 }
 
 function setIframeElement(pluginId: string, element: unknown) {
@@ -677,28 +750,33 @@ function startPluginCheck(view: string) {
 }
 
 function go(view: string, forceReload = false) {
+  if (popoutMode) {
+    if (view === popoutPluginId.value) startPluginCheck(view)
+    return
+  }
+  if (view !== 'home' && view !== 'plugins' && view !== 'settings' && !isCommunityView(view) && pluginWindows.focus(view)) {
+    return
+  }
   currentView.value = view
   sidebarOpen.value = false
   syncViewUrl(view)
   if (isCommunityView(view)) {
     mountedCommunityViews.value = new Set([...mountedCommunityViews.value, view])
-    iframeState.value = 'idle'
     return
   }
   if (view === 'home' || view === 'plugins' || view === 'settings') {
-    iframeState.value = 'idle'
     return
   }
   const plugin = installed.value.find((item) => item.id === view)
-  if (!plugin?.webui) {
-    iframeState.value = 'idle'
+  if (!plugin?.webui) return
+  if (isPluginDetached(plugin)) {
+    openPluginWindow(plugin)
     return
   }
   openedPluginIds.value = new Set([...openedPluginIds.value, view])
   if (plugin.webui.keep_alive) {
     mountedKeepAlivePluginIds.value = new Set([...mountedKeepAlivePluginIds.value, view])
     if (!forceReload && iframeStates.value[view] === 'ready') {
-      iframeState.value = 'ready'
       nextTick(() => sendPluginContext(view))
       return
     }
@@ -710,12 +788,46 @@ function sidebarTitle(plugin: EnvPlugin): string {
   return isSidebarResident(plugin) ? `${plugin.name}（常驻侧边栏）` : `${plugin.name}（本次会话）`
 }
 
+function pluginPopoutUrlFor(plugin: EnvPlugin): string {
+  return pluginPopoutUrl(plugin.id)
+}
+
+
+function detachPluginToWindow(plugin: EnvPlugin) {
+  if (!plugin.webui || !plugin.enabled) return
+  if (pluginWindows.focus(plugin.id)) return
+  const opened = pluginWindows.open(plugin.id, pluginPopoutUrlFor(plugin))
+  if (!opened) {
+    ElMessage.warning('浏览器阻止了新窗口打开，请允许弹出窗口后重试')
+    return
+  }
+  openedPluginIds.value = new Set([...openedPluginIds.value, plugin.id])
+  if (currentView.value === plugin.id) go('home')
+  discardPluginFrame(plugin.id)
+  if (plugin.webui.keep_alive) {
+    mountedKeepAlivePluginIds.value = new Set(
+      [...mountedKeepAlivePluginIds.value].filter((id) => id !== plugin.id),
+    )
+  }
+}
+
+function openPluginWindow(plugin: EnvPlugin) {
+  if (!plugin.webui || !plugin.enabled) return
+  pluginWindows.focus(plugin.id)
+}
+
+function isPluginDetached(plugin: EnvPlugin): boolean {
+  return detachedPluginIds.value.has(plugin.id) || pluginWindows.has(plugin.id)
+}
+
 function openPluginDialog(plugin: EnvPlugin) {
   openTarget.value = plugin
   openScope.value = 'none'
   openPath.value = plugin.workspace_path || workspace.value?.path || ''
+  openPopoutOption.value = false
   openDialogVisible.value = true
 }
+
 
 function onOpenScopeChange(scope: string | number | boolean | undefined) {
   if (scope === 'plugin') openPath.value = openTarget.value?.workspace_path || workspace.value?.path || ''
@@ -735,6 +847,23 @@ async function confirmOpenPlugin() {
     ElMessage.warning('请填写目标目录')
     return
   }
+  const usePopout = openPopoutOption.value && Boolean(plugin.webui) && plugin.enabled
+  if (usePopout && isPluginDetached(plugin)) {
+    openDialogVisible.value = false
+    openPluginWindow(plugin)
+    return
+  }
+  if (usePopout) {
+    const prepared = pluginWindows.prepare(plugin.id)
+    if (prepared === 'existing') {
+      openDialogVisible.value = false
+      return
+    }
+    if (prepared !== 'created') {
+      ElMessage.warning('浏览器阻止了新窗口打开，请允许弹出窗口后重试')
+      return
+    }
+  }
   openBusy.value = true
   try {
     if (scope === 'plugin') {
@@ -748,9 +877,27 @@ async function confirmOpenPlugin() {
       stopBuildPolling()
       buildTask.value = null
     }
+    if (usePopout) {
+      if (!pluginWindows.commit(plugin.id, pluginPopoutUrlFor(plugin))) {
+        pluginWindows.cancel(plugin.id)
+        ElMessage.warning('浏览器阻止了新窗口打开，请允许弹出窗口后重试')
+        return
+      }
+      openDialogVisible.value = false
+      openedPluginIds.value = new Set([...openedPluginIds.value, plugin.id])
+      if (currentView.value === plugin.id) go('home')
+      if (plugin.webui.keep_alive) {
+        discardPluginFrame(plugin.id)
+        mountedKeepAlivePluginIds.value = new Set(
+          [...mountedKeepAlivePluginIds.value].filter((id) => id !== plugin.id),
+        )
+      }
+      return
+    }
     openDialogVisible.value = false
     go(plugin.id, true)
   } catch (error) {
+    if (usePopout) pluginWindows.cancel(plugin.id)
     ElMessage.error(error.message)
   } finally {
     openBusy.value = false
@@ -1042,10 +1189,15 @@ function sendPluginContexts() {
   iframeElements.forEach((_frame, pluginId) => sendPluginContext(pluginId))
 }
 
+let popoutAnnounced = false
 function iframeLoaded(pluginId: string) {
   setIframeState(pluginId, 'ready')
   clearIframeTimer(pluginId)
   nextTick(() => sendPluginContext(pluginId))
+  if (popoutMode && !popoutAnnounced && pluginId === popoutPluginId.value && popoutPlugin.value) {
+    popoutAnnounced = true
+    ElMessage.success(`${popoutPlugin.value.name} 已在新窗口打开`)
+  }
 }
 
 function receivePluginMessage(event) {
@@ -1075,13 +1227,14 @@ onBeforeUnmount(() => {
   iframeTimers.forEach((timer) => window.clearTimeout(timer))
   iframeTimers.clear()
   stopBuildPolling()
+  pluginWindows.dispose()
 })
 </script>
 
 <template>
   <el-config-provider>
-    <div class="app-shell" :class="{ 'sidebar-open': sidebarOpen, 'sidebar-collapsed': navigationCollapsed }" v-loading="loading">
-      <aside id="env-sidebar" class="sidebar">
+    <div class="app-shell" :class="{ 'sidebar-open': sidebarOpen, 'sidebar-collapsed': navigationCollapsed, 'popout-shell': popoutMode }" v-loading="loading">
+      <aside v-if="!popoutMode" id="env-sidebar" class="sidebar">
         <div class="brand">
           <img class="brand-logo" :src="envLogo" alt="RT-Thread Env" />
           <el-tooltip :content="navigationCollapsed ? '展开侧边栏' : '折叠侧边栏'">
@@ -1116,18 +1269,34 @@ onBeforeUnmount(() => {
             <span>{{ website.title }}</span>
           </button>
           <div class="nav-heading"><span>侧边栏插件</span><b>{{ sidebarPlugins.length }}</b></div>
-          <button
+          <div
             v-for="plugin in sidebarPlugins"
             :key="plugin.id"
-            class="nav-entry"
-            :class="{ active: currentView === plugin.id, 'resident-entry': isSidebarResident(plugin) }"
-            :title="navigationCollapsed ? sidebarTitle(plugin) : undefined"
-            @click="go(plugin.id)"
+            class="sidebar-plugin-row"
           >
-            <span class="nav-icon"><PluginIcon :plugin="plugin" :asset="pluginAsset(plugin)" /></span>
-            <span>{{ plugin.name }}</span>
-            <i v-if="plugin.missing_required_permissions?.length" class="nav-warning" title="需要恢复权限"></i>
-          </button>
+            <button
+              class="nav-entry"
+              :class="{ active: currentView === plugin.id, 'resident-entry': isSidebarResident(plugin) }"
+              :title="navigationCollapsed ? sidebarTitle(plugin) : undefined"
+              :aria-label="plugin.name"
+              @click="go(plugin.id)"
+            >
+              <span class="nav-icon"><PluginIcon :plugin="plugin" :asset="pluginAsset(plugin)" /></span>
+              <span class="nav-label">{{ plugin.name }}</span>
+              <i v-if="plugin.missing_required_permissions?.length" class="nav-warning" title="需要恢复权限"></i>
+            </button>
+            <el-tooltip :content="'在新窗口打开'" placement="right" :disabled="navigationCollapsed">
+              <button
+                class="nav-popout"
+                type="button"
+                :aria-label="`在新窗口打开 ${plugin.name}`"
+                :title="`在新窗口打开 ${plugin.name}`"
+                @click.stop="detachPluginToWindow(plugin)"
+              >
+                <TopRight />
+              </button>
+            </el-tooltip>
+          </div>
           <div v-if="!sidebarPlugins.length" class="nav-empty">在插件中心打开插件后会显示在这里</div>
         </nav>
 
@@ -1151,11 +1320,11 @@ onBeforeUnmount(() => {
         </div>
       </aside>
 
-      <button class="mobile-scrim" aria-label="关闭导航" @click="sidebarOpen = false"></button>
+      <button v-if="!popoutMode" class="mobile-scrim" aria-label="关闭导航" @click="sidebarOpen = false"></button>
 
       <main class="main-shell">
         <el-tooltip content="打开导航">
-          <el-button class="mobile-menu" text circle :icon="Menu" aria-label="打开导航" @click="sidebarOpen = true" />
+          <el-button v-if="!popoutMode" class="mobile-menu" text circle :icon="Menu" aria-label="打开导航" @click="sidebarOpen = true" />
         </el-tooltip>
 
         <CommunityWebsite
@@ -1264,12 +1433,18 @@ onBeforeUnmount(() => {
                   <p v-if="plugin.webui" class="card-path">当前路径：{{ plugin.workspace_path || workspace?.path || '-' }}</p>
                   <div class="card-actions">
                     <el-button @click="showDetail(plugin)">详情</el-button>
-                    <el-button v-if="plugin.webui && plugin.enabled" :icon="Platform" @click="openPluginDialog(plugin)">打开</el-button>
+                    <el-button
+                      v-if="plugin.webui && plugin.enabled && isPluginDetached(plugin)"
+                      :icon="TopRight"
+                      @click="openPluginWindow(plugin)"
+                    >定位窗口</el-button>
+                    <el-button v-else-if="plugin.webui && plugin.enabled" :icon="Platform" @click="openPluginDialog(plugin)">打开</el-button>
                     <el-button :icon="Operation" @click="openManage(plugin)">管理</el-button>
                     <el-dropdown trigger="click">
                       <el-button :icon="MoreFilled" circle aria-label="更多插件操作" />
                       <template #dropdown>
                         <el-dropdown-menu>
+                          <el-dropdown-item v-if="plugin.webui && plugin.enabled && !isPluginDetached(plugin)" :icon="TopRight" @click="detachPluginToWindow(plugin)">在新窗口打开</el-dropdown-item>
                           <el-dropdown-item :icon="SwitchButton" @click="togglePlugin(plugin)">{{ plugin.enabled ? '禁用' : '启用' }}</el-dropdown-item>
                           <el-dropdown-item :icon="Delete" divided @click="confirmUninstall(plugin)">卸载</el-dropdown-item>
                         </el-dropdown-menu>
@@ -1612,23 +1787,29 @@ onBeforeUnmount(() => {
               v-for="plugin in mountedFramePlugins"
               :key="plugin.id"
               :ref="(element) => setIframeElement(plugin.id, element)"
-              v-show="currentView === plugin.id"
+              v-show="activeViewId === plugin.id"
               class="plugin-frame"
               :title="plugin.name"
               :src="session?.plugin_assets?.[plugin.id]?.base || ''"
               sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
               @load="iframeLoaded(plugin.id)"
             ></iframe>
-            <div v-if="activePlugin?.missing_required_permissions?.length" class="boundary-state">
+            <div v-if="popoutMode && !loading && (popoutUnavailable || !popoutPlugin)" class="boundary-state">
+              <WarningFilled /><h1>插件窗口不可用</h1><p>该插件已被禁用、卸载或已从当前环境移除。</p>
+              <div><el-button type="primary" @click="windowClose">关闭窗口</el-button></div>
+            </div>
+            <div v-else-if="activePlugin?.missing_required_permissions?.length" class="boundary-state">
               <WarningFilled /><h1>需要恢复权限</h1><p>{{ activePlugin.name }} 缺少运行所需的必需权限。</p>
-              <div><el-button @click="go('plugins'); pluginTab = 'installed'">返回插件中心</el-button><el-button type="primary" :icon="Lock" @click="openManage(activePlugin)">管理权限</el-button></div>
+              <div v-if="!popoutMode"><el-button @click="go('plugins'); pluginTab = 'installed'">返回插件中心</el-button><el-button type="primary" :icon="Lock" @click="openManage(activePlugin)">管理权限</el-button></div>
+              <div v-else><el-button type="primary" @click="windowClose">关闭窗口</el-button></div>
             </div>
             <div v-else-if="activePlugin && iframeState === 'checking'" class="boundary-state compact-state">
               <el-icon class="is-loading"><Refresh /></el-icon><p>检查插件状态</p>
             </div>
             <div v-else-if="activePlugin && (iframeState === 'timeout' || iframeState === 'error')" class="boundary-state">
               <WarningFilled /><h1>插件页面未能加载</h1><p>{{ activePlugin.name }} 的故障未影响 Env WebUI 和其他插件。</p>
-              <div><el-button @click="go('plugins'); pluginTab = 'installed'">返回插件中心</el-button><el-button :icon="Refresh" type="primary" @click="go(activePlugin.id, true)">重新加载</el-button></div>
+              <div v-if="!popoutMode"><el-button @click="go('plugins'); pluginTab = 'installed'">返回插件中心</el-button><el-button :icon="Refresh" type="primary" @click="go(activePlugin.id, true)">重新加载</el-button></div>
+              <div v-else><el-button :icon="Refresh" type="primary" @click="go(activePlugin.id, true)">重新加载</el-button></div>
             </div>
           </div>
         </section>
@@ -1665,6 +1846,9 @@ onBeforeUnmount(() => {
           <el-radio value="env">切换 Env 当前路径</el-radio>
         </el-radio-group>
         <el-input v-if="openScope !== 'none'" v-model="openPath" class="open-path-input" placeholder="目标目录的绝对路径" clearable />
+        <el-checkbox v-if="openTarget?.webui && openTarget?.enabled" v-model="openPopoutOption" class="open-popout-option">
+          在新窗口中打开，并从左边栏临时移除
+        </el-checkbox>
         <p class="open-hint">路径只对本次 WebUI 会话有效：Env 下次启动仍使用启动目录，不同插件可以各自使用不同路径。</p>
       </div>
       <template #footer>

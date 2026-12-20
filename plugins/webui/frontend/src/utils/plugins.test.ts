@@ -110,4 +110,15 @@ describe('sidebar entries', () => {
     ], ['opened'])
     expect(entries.map((item) => item.id)).toEqual(['resident', 'opened'])
   })
+
+  it('temporarily removes detached plugins and restores their order', () => {
+    const resident = webuiPlugin('resident', { webui: { entry: 'frontend/index.html', icon: 'tools', sidebar: true } })
+    const session = webuiPlugin('session')
+    const residentTwo = webuiPlugin('resident-two', { webui: { entry: 'frontend/index.html', icon: 'tools', sidebar: true } })
+    const plugins = [resident, session, residentTwo]
+    expect(sidebarEntries(plugins, ['session']).map((item) => item.id)).toEqual(['resident', 'resident-two', 'session'])
+    expect(sidebarEntries(plugins, ['session'], ['resident']).map((item) => item.id)).toEqual(['resident-two', 'session'])
+    expect(sidebarEntries(plugins, ['session'], ['resident-two', 'session']).map((item) => item.id)).toEqual(['resident'])
+    expect(sidebarEntries(plugins, ['session'], []).map((item) => item.id)).toEqual(['resident', 'resident-two', 'session'])
+  })
 })
