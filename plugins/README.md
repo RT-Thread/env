@@ -350,6 +350,21 @@ stays readable when many plugins are installed. A session entry shows the icon
 and the label of the plugin while its page is open; Env does not remember it
 after a restart.
 
+Plugin pages can be opened in a separate window from the "open in new window"
+button on a sidebar entry, the card drop-down in the plugin center, or the
+"open in a new window and temporarily remove from the sidebar" checkbox in the
+open dialog. The new window renders only the plugin iframe and reuses the host
+context, theme and permission isolation. While detached, the plugin is
+temporarily removed from the left sidebar and its card offers "focus window",
+which focuses the existing window without changing the main view. Closing the
+new window restores the plugin to its original sidebar position. Disabling,
+upgrading or uninstalling a plugin, or revoking a required permission, closes
+its detached window. Detaching the plugin that is active in the main window
+returns the main window to the project home. Closing the main window keeps the
+WebUI service alive for the remaining plugin windows; the service exits when
+the last window closes. Reloading a detached window does not preserve unsaved
+form state.
+
 Plugins are opened from the plugin center. The open dialog offers three path
 choices:
 
