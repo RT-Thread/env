@@ -96,6 +96,11 @@ class WebUIApplication(object):
         self.plugin_paths = {}
         self.static_root = os.path.abspath(static_root or os.path.join(os.path.dirname(__file__), 'static'))
         self.launch_token = secrets.token_urlsafe(32)
+        # Remembered after the one-time token was consumed so a later visit to
+        # the same launch URL can be answered deterministically instead of
+        # looking like a brute-force attempt (the URL is printed in terminals
+        # and may be reopened by a browser session or restored tab).
+        self.consumed_launch_token = None
         self.stop_token = secrets.token_urlsafe(32)
         self.session_token = secrets.token_urlsafe(32)
         self.csrf_token = secrets.token_urlsafe(32)
@@ -115,8 +120,16 @@ class WebUIApplication(object):
     def consume_launch(self, token):
         if not self.launch_token or not hmac.compare_digest(token, self.launch_token):
             return False
+        self.consumed_launch_token = self.launch_token
         self.launch_token = None
         return True
+
+    def is_consumed_launch(self, token):
+        return bool(
+            self.consumed_launch_token
+            and isinstance(token, str)
+            and hmac.compare_digest(token, self.consumed_launch_token)
+        )
 
     def consume_stop(self, token):
         if not self.stop_token or not hmac.compare_digest(token, self.stop_token):
@@ -714,22 +727,37 @@ class EnvWebUIRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path
         token = unquote(path[len('/_launch/'):])
         if not self.application.consume_launch(token):
+            # A browser that already exchanged the one-time launch URL keeps
+            # its session cookie. Reopening the same URL (restored tab, history,
+            # bookmarked launch link, or the URL printed in the terminal after
+            # the browser was opened automatically) must not look like a
+            # forged request: when the caller is already authenticated with
+            # the token that was consumed, simply send it back to the app.
+            if self.application.is_consumed_launch(token) and self.application.authenticated(
+                self.headers.get('Cookie')
+            ):
+                self._redirect_to_app()
+                return
             self._error(
                 HTTPStatus.UNAUTHORIZED,
                 'invalid_launch_token',
                 'launch URL is invalid or has already been used',
             )
             return
+        self._redirect_to_app(set_session_cookie=True)
+
+    def _redirect_to_app(self, set_session_cookie=False):
         self.send_response(HTTPStatus.SEE_OTHER)
         location = '/'
         if self.application.initial_plugin:
             location += '?plugin=' + quote(self.application.initial_plugin, safe='')
         self.send_header('Location', location)
-        cookie = '%s=%s; HttpOnly; SameSite=Strict; Path=/' % (
-            SESSION_COOKIE,
-            self.application.session_token,
-        )
-        self.send_header('Set-Cookie', cookie)
+        if set_session_cookie:
+            cookie = '%s=%s; HttpOnly; SameSite=Strict; Path=/' % (
+                SESSION_COOKIE,
+                self.application.session_token,
+            )
+            self.send_header('Set-Cookie', cookie)
         self.send_header('Cache-Control', 'no-store')
         self.end_headers()
 

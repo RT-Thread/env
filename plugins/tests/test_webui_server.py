@@ -629,6 +629,30 @@ class WebUIServerTest(unittest.TestCase):
             build_opener(HTTPCookieProcessor(CookieJar())).open(self.server.launch_url)
         self.assertEqual(repeated.exception.code, 401)
 
+    def test_consumed_launch_url_redirects_authenticated_session(self):
+        # The launch URL printed in the terminal can be reopened after the
+        # browser already exchanged it (restored tab, history, copied URL).
+        # That session must be sent back to the app instead of seeing 401.
+        self.authenticate()
+        with self.opener.open(self.server.launch_url) as response:
+            self.assertEqual(response.geturl(), self.server.url)
+            self.assertIn('RT-Thread Env', response.read().decode('utf-8'))
+        _, session = self.request_json('/api/v1/session')
+        self.assertEqual(session['workspace'], os.path.abspath(self.temporary.name))
+
+    def test_consumed_launch_url_still_rejects_unauthenticated_clients(self):
+        self.authenticate()
+        with self.assertRaises(HTTPError) as repeated:
+            build_opener(HTTPCookieProcessor(CookieJar())).open(self.server.launch_url)
+        self.assertEqual(repeated.exception.code, 401)
+
+    def test_unknown_launch_token_is_rejected(self):
+        with self.assertRaises(HTTPError) as invalid:
+            build_opener(HTTPCookieProcessor(CookieJar())).open(
+                self.server.url + '_launch/not-the-token'
+            )
+        self.assertEqual(invalid.exception.code, 401)
+
     def test_asset_tokens_are_bound_to_plugin_ids(self):
         first = self.server.application.asset_token_for('org.example.first')
         second = self.server.application.asset_token_for('org.example.second')
@@ -956,6 +980,50 @@ class WebUICommandTest(unittest.TestCase):
         open_browser.assert_called_once_with(server.launch_url)
         server.serve_forever.assert_called_once_with()
         server.shutdown.assert_called_once_with()
+
+    def test_global_listener_prints_launch_url_without_opening_browser(self):
+        # `webui -g` is shared across the network; the one-time Launch URL is
+        # for the remote browser, so the local browser must not consume it.
+        server = mock.Mock(
+            url='http://192.0.2.10:49152/',
+            launch_url='http://192.0.2.10:49152/_launch/token',
+            remote_access=True,
+        )
+        args = self.parse_webui('-g')
+        output = io.StringIO()
+        with mock.patch.dict(os.environ, self.SSH_ENVIRONMENT), mock.patch.object(
+            cmd_webui,
+            'WebUIServer',
+            return_value=server,
+        ), mock.patch.object(cmd_webui.webbrowser, 'open') as open_browser, mock.patch(
+            'sys.stdout',
+            new=output,
+        ):
+            args.func(args)
+        open_browser.assert_not_called()
+        self.assertIn('Launch URL: http://192.0.2.10:49152/_launch/token', output.getvalue())
+        server.serve_forever.assert_called_once_with()
+
+    def test_local_listener_does_not_print_consumed_launch_url(self):
+        server = mock.Mock(
+            url='http://127.0.0.1:49152/',
+            launch_url='http://127.0.0.1:49152/_launch/token',
+            remote_access=False,
+        )
+        args = self.parse_webui()
+        output = io.StringIO()
+        with mock.patch.dict(os.environ, self.SSH_ENVIRONMENT), mock.patch.object(
+            cmd_webui,
+            'WebUIServer',
+            return_value=server,
+        ), mock.patch.object(cmd_webui.webbrowser, 'open') as open_browser, mock.patch(
+            'sys.stdout',
+            new=output,
+        ):
+            args.func(args)
+        open_browser.assert_called_once_with(server.launch_url)
+        self.assertIn('Env WebUI: http://127.0.0.1:49152/', output.getvalue())
+        self.assertNotIn('Launch URL:', output.getvalue())
 
     def test_ssh_session_skips_browser_by_default(self):
         server = mock.Mock(
