@@ -105,6 +105,7 @@ export const api = {
   installUpload: (uploadId: string, allowUnsigned: boolean): Promise<EnvPlugin> => request('/api/v1/plugins/install', { method: 'POST', json: { upload_id: uploadId, allow_unsigned: allowUnsigned } }),
   upgradeUpload: (pluginId: string, uploadId: string, allowUnsigned: boolean): Promise<EnvPlugin> => request(`/api/v1/plugins/${encodeURIComponent(pluginId)}/upgrade`, { method: 'POST', json: { upload_id: uploadId, allow_unsigned: allowUnsigned } }),
   setEnabled: (id: string, enabled: boolean): Promise<EnvPlugin> => request(`/api/v1/plugins/${encodeURIComponent(id)}/enabled`, { method: 'PUT', json: { enabled } }),
+  setSidebar: (id: string, sidebar: boolean): Promise<EnvPlugin> => request(`/api/v1/plugins/${encodeURIComponent(id)}/sidebar`, { method: 'PUT', json: { sidebar } }),
   setPermissions: (id: string, permissions: string[]): Promise<EnvPlugin> => request(`/api/v1/plugins/${encodeURIComponent(id)}/permissions`, { method: 'PUT', json: { permissions } }),
   uninstall: (id: string, purgeData: boolean): Promise<Record<string, unknown>> => request(`/api/v1/plugins/${encodeURIComponent(id)}?purge_data=${purgeData}`, { method: 'DELETE' }),
   marketStatus: (): Promise<MarketStatus> => request('/api/v1/market/status'),

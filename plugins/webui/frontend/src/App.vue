@@ -107,18 +107,14 @@ const session = ref<Session | null>(null)
 const installed = ref<EnvPlugin[]>([])
 const loading = ref(true)
 const actionBusy = ref(false)
+const sidebarBusy = ref(false)
 const sidebarOpen = ref(false)
 const sidebarCollapsed = ref(localStorage.getItem('env-sidebar-collapsed') === 'true')
 const popoutMode = isPopoutWindow()
 const initialPluginId = requestedPluginId()
 const popoutPluginId = ref(popoutMode ? initialPluginId : '')
 const currentView = ref(popoutMode ? 'plugin-popout' : 'home')
-const openedPluginIds = ref(new Set<string>())
-const pluginWindows = useHostPluginWindows(!popoutMode, (pluginId) => {
-  if (pluginId && installed.value.some((item) => item.id === pluginId && item.enabled && item.webui)) {
-    openedPluginIds.value = new Set([...openedPluginIds.value, pluginId])
-  }
-})
+const pluginWindows = useHostPluginWindows(!popoutMode)
 usePopoutWindow(popoutMode ? popoutPluginId.value : '')
 const detachedPluginIds = pluginWindows.detachedPluginIds
 const popoutUnavailable = ref(false)
@@ -224,7 +220,6 @@ const marketEnabled = computed(() => Boolean(session.value?.market?.enabled))
 const webuiPlugins = computed(() => installed.value.filter((item) => item.enabled && item.webui))
 const sidebarPlugins = computed(() => sidebarEntries(
   installed.value,
-  openedPluginIds.value,
   detachedPluginIds.value,
 ))
 const mountedWebsites = computed(() => communityWebsites.filter((website) => mountedCommunityViews.value.has(website.id)))
@@ -416,8 +411,6 @@ async function reloadAll() {
         ))
       ) {
         pluginWindows.close(pluginId)
-      } else {
-        openedPluginIds.value = new Set([...openedPluginIds.value, pluginId])
       }
     }
   }
@@ -427,7 +420,6 @@ async function reloadAll() {
       popoutUnavailable.value = true
     } else {
       popoutUnavailable.value = false
-      openedPluginIds.value = new Set([...openedPluginIds.value, current.id])
       if (current.webui.keep_alive) {
         mountedKeepAlivePluginIds.value = new Set([...mountedKeepAlivePluginIds.value, current.id])
       }
@@ -773,7 +765,6 @@ function go(view: string, forceReload = false) {
     openPluginWindow(plugin)
     return
   }
-  openedPluginIds.value = new Set([...openedPluginIds.value, view])
   if (plugin.webui.keep_alive) {
     mountedKeepAlivePluginIds.value = new Set([...mountedKeepAlivePluginIds.value, view])
     if (!forceReload && iframeStates.value[view] === 'ready') {
@@ -785,7 +776,7 @@ function go(view: string, forceReload = false) {
 }
 
 function sidebarTitle(plugin: EnvPlugin): string {
-  return isSidebarResident(plugin) ? `${plugin.name}（常驻侧边栏）` : `${plugin.name}（本次会话）`
+  return `${plugin.name}（已固定到侧边栏）`
 }
 
 function pluginPopoutUrlFor(plugin: EnvPlugin): string {
@@ -801,7 +792,6 @@ function detachPluginToWindow(plugin: EnvPlugin) {
     ElMessage.warning('浏览器阻止了新窗口打开，请允许弹出窗口后重试')
     return
   }
-  openedPluginIds.value = new Set([...openedPluginIds.value, plugin.id])
   if (currentView.value === plugin.id) go('home')
   discardPluginFrame(plugin.id)
   if (plugin.webui.keep_alive) {
@@ -884,7 +874,6 @@ async function confirmOpenPlugin() {
         return
       }
       openDialogVisible.value = false
-      openedPluginIds.value = new Set([...openedPluginIds.value, plugin.id])
       if (currentView.value === plugin.id) go('home')
       if (plugin.webui.keep_alive) {
         discardPluginFrame(plugin.id)
@@ -1138,6 +1127,21 @@ async function togglePlugin(plugin) {
   }
 }
 
+async function setPluginSidebar(plugin: EnvPlugin, sidebar: boolean) {
+  if (!plugin.webui) return
+  sidebarBusy.value = true
+  try {
+    const updated = await api.setSidebar(plugin.id, sidebar)
+    applyPlugin(updated)
+    if (managedPlugin.value?.id === plugin.id) managedPlugin.value = updated
+    ElMessage.success(sidebar ? `${plugin.name} 已固定到侧边栏` : `${plugin.name} 已从侧边栏移除`)
+  } catch (error) {
+    ElMessage.error(error.message)
+  } finally {
+    sidebarBusy.value = false
+  }
+}
+
 function confirmUninstall(plugin) {
   managedPlugin.value = plugin
   purgeData.value = false
@@ -1297,7 +1301,7 @@ onBeforeUnmount(() => {
               </button>
             </el-tooltip>
           </div>
-          <div v-if="!sidebarPlugins.length" class="nav-empty">在插件中心打开插件后会显示在这里</div>
+          <div v-if="!sidebarPlugins.length" class="nav-empty">在插件中心的插件管理中开启侧边栏显示后会出现在这里</div>
         </nav>
 
         <div class="sidebar-footer">
@@ -1427,7 +1431,7 @@ onBeforeUnmount(() => {
                     <span>{{ plugin.webui ? 'WebUI' : 'CLI' }}</span>
                     <span>{{ commandNames(plugin).join(' · ') || '无命令入口' }}</span>
                     <span>{{ plugin.signing_status === 'unsigned' ? '未签名' : '签名已验证' }}</span>
-                    <span v-if="plugin.webui && isSidebarResident(plugin)">常驻侧边栏</span>
+                    <span v-if="plugin.webui && isSidebarResident(plugin)">已固定到侧边栏</span>
                     <span v-if="plugin.workspace_ready === false">启动条件未满足，但仍可从插件中心打开</span>
                   </div>
                   <p v-if="plugin.webui" class="card-path">当前路径：{{ plugin.workspace_path || workspace?.path || '-' }}</p>
@@ -2013,6 +2017,19 @@ onBeforeUnmount(() => {
     <el-dialog v-model="manageVisible" width="min(660px, calc(100vw - 28px))" title="插件管理" align-center>
       <template v-if="managedPlugin">
         <div class="manage-heading"><span class="plugin-icon"><PluginIcon :plugin="managedPlugin" :asset="pluginAsset(managedPlugin)" /></span><div><strong>{{ managedPlugin.name }}</strong><span>v{{ managedPlugin.version }} · {{ managedPlugin.enabled ? '已启用' : '已禁用' }}</span></div></div>
+        <div v-if="managedPlugin.webui" class="manage-sidebar-setting">
+          <div>
+            <strong>在侧边栏显示</strong>
+            <span>开启后会固定到左侧插件导航，并在下次启动时按保存的设置恢复</span>
+          </div>
+          <el-switch
+            :model-value="Boolean(managedPlugin.sidebar)"
+            :aria-label="`在侧边栏显示 ${managedPlugin.name}`"
+            :loading="sidebarBusy"
+            :disabled="sidebarBusy"
+            @update:model-value="setPluginSidebar(managedPlugin, $event === true)"
+          />
+        </div>
         <h3 class="manage-section-title">权限</h3>
         <el-checkbox-group v-model="permissionSelection" class="permission-controls">
           <el-checkbox v-for="permission in managedPlugin.permissions" :key="permission.name" :value="permission.name">

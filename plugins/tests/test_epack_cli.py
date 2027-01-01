@@ -67,7 +67,7 @@ class EpackToolTest(unittest.TestCase):
 
     def test_init_wizard_can_create_webui_only_project(self):
         project = os.path.join(self.temporary.name, 'web-tool')
-        answers = ['', '', '', '', '', 'n', 'y', '']
+        answers = ['', '', '', '', '', 'n', 'y']
         with mock.patch.object(epack_cli, '_interactive_terminal', return_value=True), mock.patch(
             'builtins.input', side_effect=answers
         ):
@@ -79,6 +79,7 @@ class EpackToolTest(unittest.TestCase):
         self.assertEqual(manifest['backend']['artifacts'], [])
         self.assertEqual(manifest['webui']['entry'], 'frontend/index.html')
         self.assertFalse(manifest['webui']['keep_alive'])
+        self.assertNotIn('sidebar', manifest['webui'])
         self.assertFalse(os.path.exists(os.path.join(project, 'src')))
         self.assertTrue(os.path.isfile(os.path.join(project, 'frontend', 'index.html')))
         validate_project(project)

@@ -883,6 +883,13 @@ class EnvWebUIRequestHandler(BaseHTTPRequestHandler):
                 result = operation(plugin_id)
                 self._json(self.application._public_plugin(self.application.service.info(result['id'])))
                 return
+            if method == 'PUT' and len(segments) == 5 and segments[4] == 'sidebar':
+                body = self._read_json()
+                if set(body) != set(['sidebar']) or not isinstance(body['sidebar'], bool):
+                    raise UsageError("sidebar request must contain one boolean field")
+                result = self.application.service.set_sidebar(plugin_id, body['sidebar'])
+                self._json(self.application._public_plugin(result))
+                return
             if method == 'PUT' and len(segments) == 5 and segments[4] == 'workspace':
                 body = self._read_json()
                 if set(body) != set(['path']):

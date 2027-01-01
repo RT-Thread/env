@@ -365,7 +365,7 @@
         "sidebar": {
           "type": "boolean",
           "default": false,
-          "description": "Keep the plugin entry permanently visible in the Env WebUI sidebar"
+          "description": "Deprecated: accepted for compatibility but ignored; configure sidebar placement in the Env WebUI plugin center"
         },
         "launch_requirements": {
           "$ref": "#/$defs/launchRequirement",
