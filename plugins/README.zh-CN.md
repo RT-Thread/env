@@ -331,8 +331,8 @@ WebUI 页面之间切换时会继续挂载该插件的 iframe，从而保留浏�
 webui start
 ```
 
-`webui start` 会在后台启动本机服务，在本地会话中默认打开浏览器，打印启动 URL
-后返回命令行。可以使用以下命令查询或停止服务：
+`webui start` 会在后台启动本机服务，在本地会话中默认打开浏览器后返回命令行。
+一次性启动 URL 只在未自动打开浏览器时打印，因为浏览器会自动消费该令牌。可以使用以下命令查询或停止服务：
 
 ```bash
 webui status
@@ -342,7 +342,9 @@ webui stop
 如果服务已经启动，重复执行 `webui start` 只会提示当前 URL，不会再启动第二个服务。
 服务状态保存在 `${ENV_ROOT}/var/plugins/runtime/` 下。需要前台运行时仍可使用旧的
 `webui [workspace]` 形式；使用 `--no-browser` 禁止打开浏览器，在 SSH 会话中可用
-`--browser` 强制打开浏览器。对于已安装且启用的 WebUI 插件，可以用
+`--browser` 强制打开浏览器。全网卡监听（`-g`）会打印启动 URL，不自动打开本机浏览器，
+需要时可用 `--browser` 覆盖。浏览器使用启动 URL 完成认证后，在同一会话中再次打开该 URL
+会重定向回应用页面，而不是报错。对于已安装且启用的 WebUI 插件，可以用
 `webui <plugin-id>`、`webui --plugin <plugin-id>` 或 `webui start --plugin <plugin-id>` 启动后直接进入该插件页面；
 未指定插件时进入项目首页。
 

@@ -41,10 +41,19 @@ def is_vscode_terminal(environ=None):
     return environ.get('TERM_PROGRAM', '').lower() == 'vscode' or bool(environ.get('VSCODE_IPC_HOOK_CLI'))
 
 
+def is_global_listener(args):
+    return getattr(args, 'host', '127.0.0.1') == '0.0.0.0'
+
+
 def should_open_browser(args, environ=None):
     if getattr(args, 'browser', False):
         return True
     if getattr(args, 'no_browser', False):
+        return False
+    # A global listener (-g) is meant to be opened from another machine or
+    # browser using the printed Launch URL. Opening the local browser would
+    # consume that one-time URL before the user can copy it.
+    if is_global_listener(args):
         return False
     return is_vscode_terminal(environ) or not is_ssh_session(environ=environ)
 
@@ -327,9 +336,10 @@ def _normalize_args(args):
     return args
 
 
-def _print_server_urls(state):
+def _print_server_urls(state, include_launch=True):
     print('Env WebUI: %s' % state['url'], flush=True)
-    print('Launch URL: %s' % state['launch_url'], flush=True)
+    if include_launch:
+        print('Launch URL: %s' % state['launch_url'], flush=True)
     if state.get('remote_access'):
         print('Warning: Env WebUI is accessible from local networks over unencrypted HTTP.', flush=True)
 
@@ -385,8 +395,9 @@ def _start_background(args, path):
     while time.monotonic() < deadline:
         status, state = _current_status(path)
         if status == 'online':
-            _print_server_urls(state)
-            if should_open_browser(args):
+            opens_browser = should_open_browser(args)
+            _print_server_urls(state, include_launch=not opens_browser)
+            if opens_browser:
                 open_browser(state['launch_url'], args)
             elif not getattr(args, 'no_browser', False) and is_ssh_session():
                 print('SSH session detected; browser launch skipped. Use --browser to force it.', flush=True)
@@ -518,11 +529,13 @@ def _run_foreground(args):
         if getattr(args, 'plugin', None):
             options['plugin_id'] = args.plugin
         server = WebUIServer(**options)
+        opens_browser = should_open_browser(args)
         print('Env WebUI: %s' % server.url, flush=True)
-        print('Launch URL: %s' % server.launch_url, flush=True)
+        if not opens_browser:
+            print('Launch URL: %s' % server.launch_url, flush=True)
         if server.remote_access:
             print('Warning: Env WebUI is accessible from local networks over unencrypted HTTP.', flush=True)
-        if should_open_browser(args):
+        if opens_browser:
             open_browser(server.launch_url, args)
         elif not getattr(args, 'no_browser', False) and is_ssh_session():
             print('SSH session detected; browser launch skipped. Use --browser to force it.', flush=True)

@@ -407,8 +407,10 @@ webui start
 ```
 
 `webui start` starts the local service in the background, opens the browser by
-default for a local session, prints the launch URL and returns to the command
-line. Use the lifecycle commands to inspect or stop that service:
+default for a local session and returns to the command line. The one-time
+launch URL is only printed when the browser is not opened automatically,
+because the browser consumes it immediately. Use the lifecycle commands to
+inspect or stop that service:
 
 ```bash
 webui status
@@ -419,7 +421,10 @@ Starting an already running service prints its existing URL and does not start
 a second server. The service state is kept under
 `${ENV_ROOT}/var/plugins/runtime/`. The legacy `webui [workspace]` form remains
 available when a foreground process is desired. Use `--no-browser` to suppress
-browser launch, or `--browser` to force it in an SSH session. To enter an
+browser launch, or `--browser` to force it in an SSH session. A global listener
+(`-g`) prints the launch URL and never opens the local browser; pass `--browser`
+to override. Once a browser has exchanged the launch URL, reopening the same URL
+in that session redirects to the app instead of failing. To enter an
 installed and enabled WebUI plugin directly after startup, pass
 `--plugin <plugin-id>` (also supported as `webui <plugin-id>` and with
 `webui start`); without it, the project home is shown.
