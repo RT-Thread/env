@@ -50,6 +50,9 @@ class PluginService(object):
         self.stop_backend(plugin_id)
         return self.installer.set_permissions(plugin_id, permissions)
 
+    def set_sidebar(self, plugin_id, sidebar):
+        return self.installer.set_sidebar(plugin_id, sidebar)
+
     def list(self):
         return self.installer.list_plugins()
 

@@ -351,6 +351,9 @@ button, input, select { letter-spacing: 0; }
 .manage-heading, .upgrade-target { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
 .manage-heading strong, .manage-heading span, .upgrade-target strong, .upgrade-target span { display: block; }
 .manage-heading span, .upgrade-target span { margin-top: 4px; color: var(--muted); font-size: 11px; }
+.manage-sidebar-setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; border: 1px solid var(--line); background: var(--surface-subtle); padding: 12px 14px; }
+.manage-sidebar-setting strong, .manage-sidebar-setting span { display: block; }
+.manage-sidebar-setting span { margin-top: 4px; color: var(--muted); font-size: 12px; }
 .permission-review { border: 1px solid var(--line); }
 .permission-review > div { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 9px; border-bottom: 1px solid var(--line); padding: 11px; }
 .permission-review > div:last-child { border-bottom: 0; }

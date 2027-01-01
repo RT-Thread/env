@@ -175,6 +175,7 @@ class PluginInstaller(object):
                     'id': plugin_id,
                     'name': manifest.name,
                     'enabled': True,
+                    'sidebar': False,
                     'active_version': version,
                     'granted_permissions': [permission['name'] for permission in manifest.permissions],
                     'installed_at': installed_at,
@@ -329,6 +330,26 @@ class PluginInstaller(object):
             self.store.save(next_state)
             return self._public_record(next_state['plugins'][plugin_id], details=True)
 
+    def set_sidebar(self, plugin_id, sidebar):
+        if not isinstance(sidebar, bool):
+            raise UsageError('sidebar must be a boolean')
+        self.paths.ensure()
+        with self.store.lock():
+            state = self.store.load()
+            record = state['plugins'].get(plugin_id)
+            if record is None:
+                raise StateError("plugin is not installed: %s" % plugin_id)
+            manifest = self._active_version(record)['manifest']
+            if not manifest.get('webui'):
+                raise UsageError("plugin has no WebUI page: %s" % plugin_id)
+            if bool(record.get('sidebar', False)) == sidebar:
+                return self._public_record(record, details=True)
+            next_state = self.store.copy(state)
+            next_state['plugins'][plugin_id]['sidebar'] = sidebar
+            next_state['plugins'][plugin_id]['updated_at'] = _now()
+            self.store.save(next_state)
+            return self._public_record(next_state['plugins'][plugin_id], details=True)
+
     def list_plugins(self):
         with self.store.lock():
             state = self.store.load()
@@ -469,12 +490,18 @@ class PluginInstaller(object):
             'name': record['name'],
             'version': record['active_version'],
             'enabled': bool(record['enabled']),
+            'sidebar': bool(record.get('sidebar', False)),
             'updated_at': record['updated_at'],
         }
         active = self._active_version(record)
         manifest = active['manifest']
         result['commands'] = [command['name'] for command in manifest['commands']]
-        result['webui'] = manifest.get('webui')
+        webui = manifest.get('webui')
+        if webui:
+            webui = dict(webui)
+            # Legacy manifest flag; sidebar placement is a user preference.
+            webui.pop('sidebar', None)
+        result['webui'] = webui
         result['service'] = manifest.get('service')
         if details:
             result.update(

@@ -42,32 +42,27 @@ export function installedPluginFor(installed: EnvPlugin[], plugin?: Partial<EnvP
   return installed.find((item) => item.id === plugin?.id)
 }
 
-/** A plugin stays in the sidebar only when its manifest asks for it. */
+/** Sidebar placement is a saved per-plugin preference. */
 export function isSidebarResident(plugin?: Partial<EnvPlugin> | null): boolean {
-  return plugin?.webui?.sidebar === true
+  return plugin?.sidebar === true
 }
 
 /**
- * Sidebar entries are the plugins that ask for a permanent slot plus the
- * plugins opened during this session. Nothing here is remembered across
- * reloads, so the sidebar never grows back on its own.
+ * Sidebar entries are the enabled WebUI plugins whose saved preference keeps
+ * them in the navigation. Detached popout windows hide their entry until they
+ * close again.
  */
 export function sidebarEntries(
   plugins: EnvPlugin[],
-  openPluginIds: Iterable<string> = [],
   detachedPluginIds: Iterable<string> = [],
 ): EnvPlugin[] {
-  const opened = new Set(openPluginIds)
   const detached = new Set(detachedPluginIds)
-  const available = plugins.filter((plugin) => plugin.enabled !== false && !detached.has(plugin.id))
-  const entries = new Map<string, EnvPlugin>()
-  for (const plugin of available) {
-    if (isSidebarResident(plugin)) entries.set(plugin.id, plugin)
-  }
-  for (const plugin of available) {
-    if (opened.has(plugin.id)) entries.set(plugin.id, plugin)
-  }
-  return Array.from(entries.values())
+  return plugins.filter((plugin) => (
+    plugin.webui
+    && plugin.enabled !== false
+    && !detached.has(plugin.id)
+    && isSidebarResident(plugin)
+  ))
 }
 
 export function hostBackendContext(

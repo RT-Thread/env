@@ -19,7 +19,6 @@ export interface PluginWebUi {
   entry: string
   icon?: string | PluginIconAsset
   keep_alive?: boolean
-  sidebar?: boolean
   launch_requirements?: PluginLaunchRequirement
 }
 
@@ -91,6 +90,7 @@ export interface EnvPlugin {
   description: string
   author: { name: string; [key: string]: unknown }
   enabled: boolean
+  sidebar: boolean
   webui?: PluginWebUi | null
   commands: Array<string | PluginCommand>
   capabilities?: PluginCapability[]

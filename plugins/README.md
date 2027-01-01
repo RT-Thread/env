@@ -320,7 +320,6 @@ files under `frontend/`:
     "icon": "puzzle",
     "frontend_sdk": ">=1.0.0,<2.0.0",
     "keep_alive": false,
-    "sidebar": true,
     "launch_requirements": {
       "all": [
         {"type": "file", "pattern": "rtconfig.py"},
@@ -339,25 +338,28 @@ plugin should keep its iframe mounted while navigating between WebUI pages,
 preserving browser-local page state. The iframe is released when the plugin is
 disabled, upgraded, uninstalled, or the WebUI exits.
 
-`sidebar` is optional and defaults to `false`. Set it to `true` when the plugin
-should keep a permanent entry in the left navigation.
+Sidebar placement is a per-plugin user preference rather than a manifest field.
+In the plugin center's installed list, open a plugin's management dialog and
+enable "在侧边栏显示" to keep it in the left navigation. Env stores the choice in
+the plugin state and restores it on the next start. The legacy
+`manifest.webui.sidebar` field is still accepted for compatibility but ignored.
 
 #### Sidebar entries and working directories
 
-The left navigation lists the plugins that ask for a permanent slot
-(`webui.sidebar`) plus the plugins opened during the current session, so it
-stays readable when many plugins are installed. A session entry shows the icon
-and the label of the plugin while its page is open; Env does not remember it
-after a restart.
+The left navigation lists the enabled WebUI plugins whose saved sidebar
+preference is enabled, so it stays readable when many plugins are installed.
+Opening a plugin from the plugin center no longer adds it to the sidebar
+automatically; use the management switch to pin it. Disabling, uninstalling,
+or turning the switch off removes the entry.
 
 Plugin pages can be opened in a separate window from the "open in new window"
 button on a sidebar entry, the card drop-down in the plugin center, or the
 "open in a new window and temporarily remove from the sidebar" checkbox in the
 open dialog. The new window renders only the plugin iframe and reuses the host
-context, theme and permission isolation. While detached, the plugin is
+context, theme and permission isolation. While detached, a pinned plugin is
 temporarily removed from the left sidebar and its card offers "focus window",
 which focuses the existing window without changing the main view. Closing the
-new window restores the plugin to its original sidebar position. Disabling,
+new window restores the pinned plugin to its original sidebar position. Disabling,
 upgrading or uninstalling a plugin, or revoking a required permission, closes
 its detached window. Detaching the plugin that is active in the main window
 returns the main window to the project home. Closing the main window keeps the

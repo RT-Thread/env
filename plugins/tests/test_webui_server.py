@@ -347,24 +347,68 @@ class WebUIServerTest(unittest.TestCase):
         plugin = next(item for item in plugins if item['id'] == 'org.rt-thread.build-insight')
         self.assertTrue(plugin['workspace_ready'])
 
-    def test_manifest_sidebar_flag_is_exposed_for_the_sidebar(self):
+    def test_sidebar_preference_is_saved_and_restored_after_restart(self):
         self.authenticate()
-        self.install_example(
+        installed = self.install_example(
             'build-insight-1.0.0',
-            'sidebar-resident',
+            'sidebar-preferred',
             lambda data: data['webui'].update({'sidebar': True}),
         )
-        self.install_example(
-            'quality-gate-1.0.0',
-            'sidebar-plain',
-            lambda data: data['compatibility'].update({'platforms': ['any'], 'architectures': ['any']}),
-        )
+        plugin_id = 'org.rt-thread.build-insight'
+        # The legacy manifest flag no longer controls sidebar placement.
+        self.assertFalse(installed['sidebar'])
+        self.assertNotIn('sidebar', installed['webui'] or {})
 
         _, plugins = self.request_json('/api/v1/plugins')
-        resident = next(item for item in plugins if item['id'] == 'org.rt-thread.build-insight')
-        plain = next(item for item in plugins if item['id'] == 'org.env-community.quality-gate')
-        self.assertTrue(resident['webui']['sidebar'])
-        self.assertFalse(plain['webui'].get('sidebar'))
+        plugin = next(item for item in plugins if item['id'] == plugin_id)
+        self.assertFalse(plugin['sidebar'])
+
+        _, updated = self.request_json(
+            '/api/v1/plugins/%s/sidebar' % plugin_id,
+            method='PUT',
+            body={'sidebar': True},
+        )
+        self.assertTrue(updated['sidebar'])
+
+        with open(
+            os.path.join(self.temporary.name, 'env', 'var', 'plugins', 'state-v1.json'),
+            encoding='utf-8',
+        ) as source:
+            state = json.load(source)
+        self.assertTrue(state['plugins'][plugin_id]['sidebar'])
+
+        with self.assertRaises(HTTPError) as invalid:
+            self.request_json(
+                '/api/v1/plugins/%s/sidebar' % plugin_id,
+                method='PUT',
+                body={'sidebar': 'yes'},
+            )
+        self.assertEqual(invalid.exception.code, 400)
+
+        # Recreate the WebUI server on the same Env root to simulate a restart.
+        self.server.shutdown()
+        self.thread.join(timeout=2)
+        self.server = WebUIServer(
+            env_root=os.path.join(self.temporary.name, 'env'),
+            workspace=self.temporary.name,
+            launcher_dir=os.path.join(self.temporary.name, 'launchers'),
+        )
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.origin = self.server.url.rstrip('/')
+        self.opener = build_opener(HTTPCookieProcessor(CookieJar()))
+        self.authenticate()
+
+        _, plugins = self.request_json('/api/v1/plugins')
+        restored = next(item for item in plugins if item['id'] == plugin_id)
+        self.assertTrue(restored['sidebar'])
+
+        _, removed = self.request_json(
+            '/api/v1/plugins/%s/sidebar' % plugin_id,
+            method='PUT',
+            body={'sidebar': False},
+        )
+        self.assertFalse(removed['sidebar'])
 
     def test_plugin_workspace_paths_are_independent_and_not_persisted(self):
         self.authenticate()

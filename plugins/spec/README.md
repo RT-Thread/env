@@ -43,7 +43,6 @@ Plugin WebUI declarations use this shape:
     "icon": "chart-no-axes-combined",
     "frontend_sdk": ">=1.0.0,<2.0.0",
     "keep_alive": false,
-    "sidebar": true,
     "launch_requirements": {
       "all": [
         {"type": "file", "pattern": "rtconfig.py"},
@@ -62,10 +61,11 @@ the plugin iframe mounted while navigating between WebUI pages, preserving
 browser-local page state. It is released when the plugin is disabled, upgraded,
 uninstalled, or the WebUI exits.
 
-`sidebar` is optional and defaults to `false`. Only plugins that declare it keep
-a permanent entry in the left navigation. Every other plugin is opened from the
-plugin center and joins the left navigation with its icon and label while its
-page is open; Env does not remember that entry after a restart.
+Sidebar placement is not declared in the manifest. It is a per-plugin user
+preference toggled from the plugin center's installed plugin management dialog
+and stored in the plugin state so the next start restores it. The legacy
+`manifest.webui.sidebar` field remains accepted for compatibility but has no
+effect.
 
 Instead of a registered icon identifier, `webui.icon` may reference a bundled
 image:

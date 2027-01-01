@@ -25,6 +25,23 @@ async function openInstalledPlugin(page, name) {
   await expect(dialog).toHaveCount(0)
 }
 
+async function setPluginSidebar(page, name, enabled) {
+  await page.getByRole('button', { name: '插件中心', exact: true }).click()
+  await page.getByRole('tab', { name: '已安装' }).click()
+  const card = page.locator('.installed-card').filter({ hasText: name })
+  await card.getByRole('button', { name: '管理' }).click()
+  const dialog = page.getByRole('dialog', { name: '插件管理' })
+  await expect(dialog).toBeVisible()
+  const toggle = dialog.locator('.manage-sidebar-setting .el-switch')
+  const toggleInput = dialog.getByRole('switch', { name: `在侧边栏显示 ${name}` })
+  if ((await toggleInput.getAttribute('aria-checked')) !== String(enabled)) {
+    await toggle.click()
+    await expect(toggleInput).toHaveAttribute('aria-checked', String(enabled))
+  }
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+}
+
 async function run(command, args, options) {
   const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''
@@ -288,8 +305,7 @@ test('permissions, local upgrade and CLI package import stay synchronized', asyn
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, storageState: authenticatedState })
   const page = await context.newPage()
   await page.goto(new URL('/', launchUrl).toString())
-  await page.getByRole('button', { name: '插件中心', exact: true }).click()
-  await page.getByRole('tab', { name: '已安装' }).click()
+  await setPluginSidebar(page, 'Build Insight', true)
   let buildCard = page.locator('.installed-card').filter({ hasText: 'Build Insight' })
   await buildCard.getByRole('button', { name: '管理' }).click()
   await page.getByText('读取工作区', { exact: true }).click()
@@ -645,6 +661,8 @@ test('keep-alive plugin preserves iframe state while navigating', async ({ brows
   await page.locator('.package-review').getByText('我已确认来源并接受未签名包风险', { exact: true }).click()
   await page.getByRole('button', { name: '安装本地包' }).click()
 
+  await setPluginSidebar(page, 'Quality Gate', true)
+  await setPluginSidebar(page, 'Build Insight', true)
   const qualityCard = page.locator('.installed-card').filter({ hasText: 'Quality Gate' })
   await expect(qualityCard).toBeVisible()
   await openInstalledPlugin(page, 'Quality Gate')
@@ -688,6 +706,9 @@ test('keep-alive plugin preserves iframe state while navigating', async ({ brows
 test('plugin opens in a new window and returns to the sidebar when closed', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, storageState: authenticatedState })
   const page = await context.newPage()
+  await page.goto(new URL('/', launchUrl).toString())
+  await setPluginSidebar(page, 'Build Insight', true)
+  await setPluginSidebar(page, 'Quality Gate', true)
   await page.goto(new URL('/', launchUrl).toString())
 
   const sidebar = page.locator('.plugin-navigation')
@@ -750,25 +771,32 @@ test('plugin opens in a new window and returns to the sidebar when closed', asyn
 })
 
 
-test('sidebar keeps resident plugins and forgets session entries on a fresh start', async ({ browser }) => {
+test('sidebar switch saves the plugin preference across a fresh start', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, storageState: authenticatedState })
   const page = await context.newPage()
   await page.goto(new URL('/', launchUrl).toString())
+  await setPluginSidebar(page, 'Build Insight', false)
+  await setPluginSidebar(page, 'Quality Gate', false)
+  await page.goto(new URL('/', launchUrl).toString())
+  const sidebar = page.locator('.plugin-navigation')
+  await expect(sidebar.getByText('Build Insight', { exact: true })).toHaveCount(0)
+  await expect(sidebar.getByText('Quality Gate', { exact: true })).toHaveCount(0)
 
-  await expect(page.locator('.plugin-navigation').getByText('Build Insight', { exact: true })).toHaveCount(1)
-  await expect(page.locator('.plugin-navigation').getByText('Quality Gate', { exact: true })).toHaveCount(0)
+  await setPluginSidebar(page, 'Quality Gate', true)
+  await page.goto(new URL('/', launchUrl).toString())
+  await expect(sidebar.getByText('Build Insight', { exact: true })).toHaveCount(0)
+  await expect(sidebar.getByText('Quality Gate', { exact: true })).toHaveCount(1)
 
+  // Opening a plugin without the switch does not add it to the sidebar.
   await page.getByRole('button', { name: '插件中心', exact: true }).click()
   await page.getByRole('tab', { name: '已安装' }).click()
-  await openInstalledPlugin(page, 'Quality Gate')
-  await expect(page.locator('.plugin-navigation').getByText('Quality Gate', { exact: true })).toHaveCount(1)
-
+  await openInstalledPlugin(page, 'Build Insight')
   await page.getByRole('button', { name: '项目首页', exact: true }).click()
-  await expect(page.locator('.plugin-navigation').getByText('Quality Gate', { exact: true })).toHaveCount(1)
+  await expect(sidebar.getByText('Build Insight', { exact: true })).toHaveCount(0)
 
+  await setPluginSidebar(page, 'Quality Gate', false)
   await page.goto(new URL('/', launchUrl).toString())
-  await expect(page.locator('.plugin-navigation').getByText('Build Insight', { exact: true })).toHaveCount(1)
-  await expect(page.locator('.plugin-navigation').getByText('Quality Gate', { exact: true })).toHaveCount(0)
+  await expect(sidebar.getByText('Quality Gate', { exact: true })).toHaveCount(0)
   await context.close()
 })
 
@@ -826,6 +854,7 @@ test('closing the main window keeps the popout alive and closing the popout rest
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, storageState: authenticatedState })
   const page = await context.newPage()
   await page.goto(new URL('/', launchUrl).toString())
+  await setPluginSidebar(page, 'Build Insight', true)
   const sidebar = page.locator('.plugin-navigation')
   const resident = sidebar.locator('.sidebar-plugin-row').filter({ hasText: 'Build Insight' })
   await expect(resident).toHaveCount(1)

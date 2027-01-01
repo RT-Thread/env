@@ -11,6 +11,7 @@ function plugin(id: string, extra: Partial<EnvPlugin> = {}): EnvPlugin {
     description: '',
     author: { name: 'test' },
     enabled: true,
+    sidebar: false,
     commands: [],
     permissions: [],
     granted_permissions: [],
@@ -78,47 +79,38 @@ describe('plugin icons', () => {
 })
 
 describe('sidebar entries', () => {
-  it('reads residency from the plugin manifest only', () => {
-    expect(isSidebarResident({ webui: { entry: 'frontend/index.html', sidebar: true } })).toBe(true)
+  it('reads residency from the saved plugin preference', () => {
+    expect(isSidebarResident({ sidebar: true })).toBe(true)
+    expect(isSidebarResident({ sidebar: false })).toBe(false)
     expect(isSidebarResident({ webui: { entry: 'frontend/index.html' } })).toBe(false)
     expect(isSidebarResident(null)).toBe(false)
   })
 
-  it('hides plugins that did not ask for a permanent slot', () => {
+  it('shows only plugins whose saved preference is enabled', () => {
     const entries = sidebarEntries([
       webuiPlugin('plain'),
-      plugin('cli-only'),
-      webuiPlugin('resident', { webui: { entry: 'frontend/index.html', icon: 'tools', sidebar: true } }),
+      plugin('cli-only', { sidebar: true }),
+      webuiPlugin('pinned', { sidebar: true }),
     ])
-    expect(entries.map((item) => item.id)).toEqual(['resident'])
+    expect(entries.map((item) => item.id)).toEqual(['pinned'])
   })
 
-  it('adds plugins opened during this session without remembering them', () => {
-    const entries = sidebarEntries([webuiPlugin('opened')], ['opened'])
-    expect(entries.map((item) => item.id)).toEqual(['opened'])
-    expect(sidebarEntries([webuiPlugin('opened')])).toEqual([])
-  })
-
-  it('lists resident plugins first and skips disabled ones', () => {
+  it('skips disabled plugins even when their preference is enabled', () => {
     const entries = sidebarEntries([
-      webuiPlugin('opened'),
-      webuiPlugin('resident', { webui: { entry: 'frontend/index.html', icon: 'tools', sidebar: true } }),
-      webuiPlugin('disabled', {
-        enabled: false,
-        webui: { entry: 'frontend/index.html', icon: 'tools', sidebar: true },
-      }),
-    ], ['opened'])
-    expect(entries.map((item) => item.id)).toEqual(['resident', 'opened'])
+      webuiPlugin('enabled', { sidebar: true }),
+      webuiPlugin('disabled', { sidebar: true, enabled: false }),
+    ])
+    expect(entries.map((item) => item.id)).toEqual(['enabled'])
   })
 
   it('temporarily removes detached plugins and restores their order', () => {
-    const resident = webuiPlugin('resident', { webui: { entry: 'frontend/index.html', icon: 'tools', sidebar: true } })
-    const session = webuiPlugin('session')
-    const residentTwo = webuiPlugin('resident-two', { webui: { entry: 'frontend/index.html', icon: 'tools', sidebar: true } })
-    const plugins = [resident, session, residentTwo]
-    expect(sidebarEntries(plugins, ['session']).map((item) => item.id)).toEqual(['resident', 'resident-two', 'session'])
-    expect(sidebarEntries(plugins, ['session'], ['resident']).map((item) => item.id)).toEqual(['resident-two', 'session'])
-    expect(sidebarEntries(plugins, ['session'], ['resident-two', 'session']).map((item) => item.id)).toEqual(['resident'])
-    expect(sidebarEntries(plugins, ['session'], []).map((item) => item.id)).toEqual(['resident', 'resident-two', 'session'])
+    const pinned = webuiPlugin('pinned', { sidebar: true })
+    const plain = webuiPlugin('plain')
+    const pinnedTwo = webuiPlugin('pinned-two', { sidebar: true })
+    const plugins = [pinned, plain, pinnedTwo]
+    expect(sidebarEntries(plugins).map((item) => item.id)).toEqual(['pinned', 'pinned-two'])
+    expect(sidebarEntries(plugins, ['pinned']).map((item) => item.id)).toEqual(['pinned-two'])
+    expect(sidebarEntries(plugins, ['pinned-two', 'plain']).map((item) => item.id)).toEqual(['pinned'])
+    expect(sidebarEntries(plugins, []).map((item) => item.id)).toEqual(['pinned', 'pinned-two'])
   })
 })
